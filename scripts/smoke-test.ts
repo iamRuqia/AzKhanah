@@ -1,0 +1,375 @@
+import "./test-env"; // FIRST: isolated temp database
+import { strict as assert } from "node:assert";
+import path from "node:path";
+import { eq } from "drizzle-orm";
+import { db, schema } from "../src/db";
+
+let passed = 0;
+let failed = 0;
+async function test(name: string, fn: () => Promise<void> | void) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✔ ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`  ✘ ${name}\n      ${(e as Error).message.split("\n")[0]}`);
+  }
+}
+
+async function main() {
+  // ── Set up schema in the throwaway DB
+  const migrationsFolder = path.join(process.cwd(), "drizzle");
+  const { migrate } = process.env.DATABASE_URL
+    ? await import("drizzle-orm/postgres-js/migrator")
+    : await import("drizzle-orm/pglite/migrator");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await migrate(db as any, { migrationsFolder });
+  console.log(`Database: ${process.env.DATABASE_URL ? "PostgreSQL via postgres-js (wire protocol)" : "embedded PGlite"}`);
+
+  const { hashPassword, verifyPassword } = await import("../src/lib/password");
+  const { normalizePhone, toLatinDigits, normalizeText, fmtMoney } = await import("../src/lib/format");
+  const v = await import("../src/lib/validation");
+  const { sniffImage } = await import("../src/lib/storage");
+  const { slugify } = await import("../src/lib/slug");
+  const { placeOrders, transitionOrder, getOrderByCode } = await import("../src/lib/orders-service");
+  const seller = await import("../src/data/seller");
+  const catalog = await import("../src/data/catalog");
+
+  /* ───────── Pure functions ───────── */
+  console.log("\nInput handling");
+  await test("phone numbers normalize (Latin & Persian digits, +93, 0093)", () => {
+    for (const s of ["0700123456", "700123456", "+93700123456", "0093700123456", "۰۷۰۰۱۲۳۴۵۶", "0700 123 456"])
+      assert.equal(normalizePhone(s), "+93700123456", s);
+    for (const s of ["12345", "0600123456", "abc", "07001234567890"]) assert.equal(normalizePhone(s), null, s);
+  });
+  await test("Persian digits become numbers in forms", () => {
+    assert.equal(toLatinDigits("۲٬۵۰۰"), "2500");
+    const p = v.productSchema.parse({ title: "پیراهن", price: "۲۵۰۰", stock: "۵", images: "[]" });
+    assert.equal(p.price, 2500);
+    assert.equal(p.stock, 5);
+  });
+  await test("product validation returns Dari messages", () => {
+    const r = v.productSchema.safeParse({ title: "x", price: "abc", stock: "-1" });
+    assert.equal(r.success, false);
+    const msgs = r.error!.issues.map((i) => i.message).join("|");
+    assert.match(msgs, /قیمت/);
+  });
+  await test("only our own image URLs are accepted (no javascript:, no hotlinks)", () => {
+    const ok = "/uploads/123e4567-e89b-12d3-a456-426614174000.webp";
+    assert.equal(v.imageUrl.safeParse(ok).success, true);
+    for (const bad of ["javascript:alert(1)", "https://evil.example/x.png", "data:image/png;base64,AAAA", "/uploads/../../etc/passwd", "//evil.example/a.png"])
+      assert.equal(v.imageUrl.safeParse(bad).success, false, bad);
+  });
+  await test("uploads are validated by magic bytes, not filename", () => {
+    assert.equal(sniffImage(Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"))?.ext, "png");
+    assert.equal(sniffImage(Buffer.from("ffd8ffe000104a46494600010100", "hex"))?.ext, "jpg");
+    assert.equal(sniffImage(Buffer.concat([Buffer.from("RIFF"), Buffer.from([1, 2, 3, 4]), Buffer.from("WEBPVP8 ")]))?.ext, "webp");
+    assert.equal(sniffImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")), null);
+    assert.equal(sniffImage(Buffer.from("<html><script>alert(1)</script></html>......")), null);
+  });
+  await test("Arabic letter variants normalize for consistent search", () => {
+    assert.equal(normalizeText("كتاب يك"), "کتاب یک");
+  });
+  await test("money formats with Persian digits and AFN word", () => {
+    assert.equal(fmtMoney(12500), "۱۲٬۵۰۰ افغانی");
+  });
+  await test("slugs: Dari names transliterate; junk gets a safe fallback", () => {
+    assert.match(slugify("خیاطی گل سرخ"), /^[a-z0-9-]{3,40}$/);
+    assert.match(slugify("!!"), /^shop-[0-9a-f]{6}$/);
+  });
+  await test("Solar Hijri conversion matches ICU's persian calendar for every day 2000–2060, and round-trips", async () => {
+    const { toJalali, toGregorian, jalaliMonthBounds, jalaliMonthOf, shiftJalaliMonth } = await import("../src/lib/jalali");
+    const fmt = new Intl.DateTimeFormat("en-u-ca-persian-nu-latn", { year: "numeric", month: "numeric", day: "numeric", timeZone: "UTC" });
+    let checked = 0;
+    for (let t = Date.UTC(2000, 0, 1); t <= Date.UTC(2060, 11, 31); t += 86_400_000) {
+      const d = new Date(t);
+      const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, Number(x.value)]));
+      const j = toJalali(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+      assert.deepEqual(j, [p.year, p.month, p.day], d.toISOString().slice(0, 10));
+      assert.deepEqual(toGregorian(...j), [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]);
+      checked++;
+    }
+    assert.ok(checked > 21000);
+    // month bounds: 1405-08 (Aqrab) is 30 days; Hamal 31; Hoot 29/30
+    const b = jalaliMonthBounds("1405-08");
+    assert.equal((Date.parse(b.to) - Date.parse(b.from)) / 86_400_000, 29);
+    assert.equal(jalaliMonthOf(b.from), "1405-08");
+    assert.equal(jalaliMonthOf(b.to), "1405-08");
+    assert.equal(shiftJalaliMonth("1405-01", -1), "1404-12");
+    assert.equal(shiftJalaliMonth("1405-12", 1), "1406-01");
+  });
+  await test("rate limiting uses the proxy-added IP, so a faked X-Forwarded-For cannot dodge it", async () => {
+    const { pickClientIp } = await import("../src/lib/client-ip");
+    assert.equal(pickClientIp("6.6.6.6, 203.0.113.9", null), "203.0.113.9", "attacker-supplied first entry ignored");
+    assert.equal(pickClientIp("203.0.113.9", null), "203.0.113.9");
+    assert.equal(pickClientIp("6.6.6.6, 203.0.113.9, 10.0.0.1", null, 2), "203.0.113.9", "two trusted proxies");
+    assert.equal(pickClientIp(null, "198.51.100.7"), "198.51.100.7");
+    assert.equal(pickClientIp(null, null), "local");
+    assert.equal(pickClientIp("6.6.6.6", "6.6.6.6", 0), "local", "hops=0: untrusted headers ignored");
+    assert.equal(pickClientIp("a".repeat(300), null).length, 64, "length capped");
+  });
+  await test("admin temporary passwords: 12 readable chars, no look-alikes, never repeat", async () => {
+    const { makeTempPassword } = await import("../src/lib/password");
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const p = makeTempPassword();
+      assert.match(p, /^[a-km-zA-HJ-NP-Z2-9]{12}$/, p);
+      seen.add(p);
+    }
+    assert.equal(seen.size, 200);
+  });
+  await test("passwords: scrypt hash verifies; wrong password and malformed hash fail", async () => {
+    const h = await hashPassword("Secret-123");
+    assert.ok(h.startsWith("scrypt$"));
+    assert.equal(await verifyPassword("Secret-123", h), true);
+    assert.equal(await verifyPassword("secret-123", h), false);
+    assert.equal(await verifyPassword("x", "garbage"), false);
+    assert.notEqual(h, await hashPassword("Secret-123"), "salted");
+  });
+
+  /* ───────── Fixtures: 2 sellers, 1 shop each, a few products ───────── */
+  const [cat] = await db.insert(schema.categories).values({ slug: "clothing", nameFa: "لباس", icon: "shirt" }).returning();
+  const pw = await hashPassword("x");
+  const mk = async (phone: string, slug: string) => {
+    const [u] = await db.insert(schema.users).values({ phone, name: slug, passwordHash: pw, role: "seller" }).returning();
+    const [s] = await db.insert(schema.shops).values({ ownerId: u.id, slug, name: slug, city: "کابل" }).returning();
+    await db.insert(schema.shopSettings).values({ shopId: s.id, deliveryFee: 100 });
+    return { u, s };
+  };
+  const A = await mk("+93700000101", "shop-a");
+  const B = await mk("+93700000102", "shop-b");
+  const prod = async (shopId: string, title: string, price: number, stock: number, cost: number | null = null) =>
+    (await db.insert(schema.products).values({ shopId, categoryId: cat.id, title, price, stock, costPrice: cost }).returning())[0];
+  const pA1 = await prod(A.s.id, "A1", 1000, 5, 600);
+  const pA2 = await prod(A.s.id, "A2", 500, 1, 200);
+  const pB1 = await prod(B.s.id, "B1", 2000, 3);
+  const stock = async (id: string) => (await db.select().from(schema.products).where(eq(schema.products.id, id)))[0];
+  const checkout = (items: { productId: string; quantity: number }[], extra = {}) =>
+    v.checkoutSchema.parse({ name: "مشتری", phone: "0790000001", city: "کابل", address: "شهرنو، کوچهٔ ۳", items: JSON.stringify(items), ...extra });
+
+  /* ───────── Ordering ───────── */
+  console.log("\nOrdering");
+  let orderA = "";
+  await test("checkout validation: bad phone / empty cart / zero quantity are rejected", () => {
+    assert.equal(v.checkoutSchema.safeParse({ name: "x", phone: "1", city: "کابل", address: "short", items: "[]" }).success, false);
+    assert.equal(v.checkoutSchema.safeParse({ name: "مشتری", phone: "0790000001", city: "کابل", address: "شهرنو کوچه", items: JSON.stringify([{ productId: pA1.id, quantity: 0 }]) }).success, false);
+    assert.equal(v.checkoutSchema.safeParse({ name: "مشتری", phone: "0790000001", city: "هرات", address: "شهرنو کوچه", items: JSON.stringify([{ productId: pA1.id, quantity: 1 }]) }).success, false, "disabled city");
+  });
+  await test("order uses DB prices, adds delivery fee, reserves stock, creates the seller's customer", async () => {
+    const r = await placeOrders(checkout([{ productId: pA1.id, quantity: 2 }]));
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.equal(r.orders.length, 1);
+    assert.equal(r.orders[0].total, 2 * 1000 + 100);
+    assert.match(r.orders[0].code, /^AK-[A-Z0-9]{10}$/);
+    assert.equal((await stock(pA1.id)).stock, 3);
+    orderA = (await getOrderByCode(r.orders[0].code))!.order.id;
+    const customers = await seller.listCustomers(A.s.id);
+    assert.equal(customers.length, 1);
+    assert.equal(customers[0].ordersCount, 1);
+  });
+  await test("same customer ordering again reuses their record (no duplicates)", async () => {
+    const r = await placeOrders(checkout([{ productId: pA1.id, quantity: 1 }], { name: "نام جدید" }));
+    assert.ok(r.ok);
+    const customers = await seller.listCustomers(A.s.id);
+    assert.equal(customers.length, 1);
+    assert.equal(customers[0].ordersCount, 2);
+    assert.equal(customers[0].name, "نام جدید");
+  });
+  await test("cart spanning two shops creates one order per shop", async () => {
+    const r = await placeOrders(checkout([{ productId: pA1.id, quantity: 1 }, { productId: pB1.id, quantity: 1 }]));
+    assert.ok(r.ok);
+    if (r.ok) assert.equal(r.orders.length, 2);
+  });
+  await test("not enough stock → error, and NOTHING is changed (transaction rolls back)", async () => {
+    const before = { a1: (await stock(pA1.id)).stock, b1: (await stock(pB1.id)).stock };
+    const r = await placeOrders(checkout([{ productId: pB1.id, quantity: 1 }, { productId: pA2.id, quantity: 5 }]));
+    assert.equal(r.ok, false);
+    assert.equal((await stock(pB1.id)).stock, before.b1, "other shop's stock untouched");
+    assert.equal((await stock(pA1.id)).stock, before.a1);
+    const orders = await db.select().from(schema.orders).where(eq(schema.orders.shopId, B.s.id));
+    assert.equal(orders.length, 1, "no extra order for shop B");
+  });
+  await test("race: two buyers, last item → exactly one wins, stock never negative", async () => {
+    const results = await Promise.all([
+      placeOrders(checkout([{ productId: pA2.id, quantity: 1 }], { phone: "0790000002" })),
+      placeOrders(checkout([{ productId: pA2.id, quantity: 1 }], { phone: "0790000003" })),
+    ]);
+    assert.equal(results.filter((r) => r.ok).length, 1);
+    assert.equal((await stock(pA2.id)).stock, 0);
+  });
+  await test("unavailable, hidden-by-admin and suspended-shop products cannot be ordered", async () => {
+    const p = await prod(A.s.id, "hidden", 100, 5);
+    await db.update(schema.products).set({ status: "hidden" }).where(eq(schema.products.id, p.id));
+    assert.equal((await placeOrders(checkout([{ productId: p.id, quantity: 1 }]))).ok, false);
+    const q = await prod(A.s.id, "off", 100, 5);
+    await db.update(schema.products).set({ available: false }).where(eq(schema.products.id, q.id));
+    assert.equal((await placeOrders(checkout([{ productId: q.id, quantity: 1 }]))).ok, false);
+    const bs = await prod(B.s.id, "bshop", 100, 5);
+    await db.update(schema.shops).set({ status: "suspended" }).where(eq(schema.shops.id, B.s.id));
+    assert.equal((await placeOrders(checkout([{ productId: bs.id, quantity: 1 }]))).ok, false);
+    await db.update(schema.shops).set({ status: "active" }).where(eq(schema.shops.id, B.s.id));
+  });
+  await test("shop that stopped accepting orders blocks checkout", async () => {
+    await db.update(schema.shopSettings).set({ acceptsOrders: false }).where(eq(schema.shopSettings.shopId, B.s.id));
+    assert.equal((await placeOrders(checkout([{ productId: pB1.id, quantity: 1 }]))).ok, false);
+    await db.update(schema.shopSettings).set({ acceptsOrders: true }).where(eq(schema.shopSettings.shopId, B.s.id));
+  });
+
+  /* ───────── Order workflow ───────── */
+  console.log("\nOrder workflow");
+  await test("seller walks pending → accepted → processing → completed; sold counter updates", async () => {
+    const soldBefore = (await stock(pA1.id)).soldCount;
+    for (const to of ["accepted", "processing", "completed"] as const) {
+      const r = await transitionOrder({ orderId: orderA, to, actor: "seller", shopId: A.s.id });
+      assert.ok(r.ok, `to ${to}`);
+    }
+    assert.equal((await stock(pA1.id)).soldCount, soldBefore + 2);
+    const o = await seller.getOrderForSeller(A.s.id, orderA);
+    assert.equal(o!.order.status, "completed");
+    assert.ok(o!.order.completedAt);
+  });
+  await test("invalid jumps are refused (pending→completed, completed→anything)", async () => {
+    const r = await placeOrders(checkout([{ productId: pB1.id, quantity: 1 }], { phone: "0790000009" }));
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    const id = (await getOrderByCode(r.orders[0].code))!.order.id;
+    assert.equal((await transitionOrder({ orderId: id, to: "completed", actor: "seller", shopId: B.s.id })).ok, false);
+    assert.equal((await transitionOrder({ orderId: orderA, to: "cancelled", actor: "seller", shopId: A.s.id })).ok, false);
+  });
+  await db.update(schema.products).set({ stock: 50 }).where(eq(schema.products.id, pB1.id)); // earlier tests consumed stock
+  await test("rejecting an order returns its stock", async () => {
+    const before = (await stock(pB1.id)).stock;
+    const r = await placeOrders(checkout([{ productId: pB1.id, quantity: 2 }], { phone: "0790000010" }));
+    assert.ok(r.ok, JSON.stringify(r));
+    if (!r.ok) return;
+    const id = (await getOrderByCode(r.orders[0].code))!.order.id;
+    assert.equal((await stock(pB1.id)).stock, before - 2);
+    assert.ok((await transitionOrder({ orderId: id, to: "rejected", actor: "seller", shopId: B.s.id, reason: "تمام شد" })).ok);
+    assert.equal((await stock(pB1.id)).stock, before);
+    // and a second reject must not double-restock
+    assert.equal((await transitionOrder({ orderId: id, to: "rejected", actor: "seller", shopId: B.s.id })).ok, false);
+    assert.equal((await stock(pB1.id)).stock, before);
+  });
+  await test("customer can cancel only while pending, and stock comes back", async () => {
+    const before = (await stock(pB1.id)).stock;
+    const r = await placeOrders(checkout([{ productId: pB1.id, quantity: 1 }], { phone: "0790000011" }));
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    const id = (await getOrderByCode(r.orders[0].code))!.order.id;
+    await transitionOrder({ orderId: id, to: "accepted", actor: "seller", shopId: B.s.id });
+    assert.equal((await transitionOrder({ orderId: id, to: "cancelled", actor: "customer" })).ok, false, "not after accepted");
+    const r2 = await placeOrders(checkout([{ productId: pB1.id, quantity: 1 }], { phone: "0790000012" }));
+    if (!r2.ok) throw new Error("setup");
+    const id2 = (await getOrderByCode(r2.orders[0].code))!.order.id;
+    const mid = (await stock(pB1.id)).stock;
+    assert.ok((await transitionOrder({ orderId: id2, to: "cancelled", actor: "customer" })).ok);
+    assert.equal((await stock(pB1.id)).stock, mid + 1);
+    assert.ok(before >= 0);
+  });
+  await test("customer cannot use seller-only transitions", async () => {
+    const r = await placeOrders(checkout([{ productId: pB1.id, quantity: 1 }], { phone: "0790000013" }));
+    if (!r.ok) throw new Error("setup");
+    const id = (await getOrderByCode(r.orders[0].code))!.order.id;
+    assert.equal((await transitionOrder({ orderId: id, to: "accepted", actor: "customer" })).ok, false);
+    assert.equal((await transitionOrder({ orderId: id, to: "completed", actor: "customer" })).ok, false);
+  });
+  await test("tracking codes: malformed or unknown codes return nothing", async () => {
+    assert.equal(await getOrderByCode("AK-AAAAAAAAAA"), null);
+    assert.equal(await getOrderByCode("' OR 1=1 --"), null);
+    assert.equal(await getOrderByCode("../../etc"), null);
+  });
+
+  /* ───────── Seller isolation (the most important security property) ───────── */
+  console.log("\nSeller data isolation");
+  await test("seller B cannot read or change seller A's order", async () => {
+    assert.equal(await seller.getOrderForSeller(B.s.id, orderA), null);
+    const r = await transitionOrder({ orderId: orderA, to: "cancelled", actor: "seller", shopId: B.s.id });
+    assert.equal(r.ok, false);
+    const ordersB = await seller.listOrders(B.s.id);
+    assert.ok(ordersB.every((o) => o.id !== orderA));
+  });
+  await test("seller B cannot read A's products", async () => {
+    assert.equal(await seller.getMyProduct(B.s.id, pA1.id), null);
+    const list = await seller.listMyProducts(B.s.id);
+    assert.ok(list.every((p) => p.id !== pA1.id && p.id !== pA2.id));
+  });
+  await test("seller B cannot read A's customers", async () => {
+    const [cA] = await seller.listCustomers(A.s.id);
+    assert.equal(await seller.getCustomerForSeller(B.s.id, cA.id), null);
+    assert.ok((await seller.listCustomers(B.s.id)).every((c) => c.id !== cA.id));
+  });
+  await test("dashboard & finance numbers only include the seller's own shop", async () => {
+    const sa = await seller.getDashboardStats(A.s.id);
+    const sb = await seller.getDashboardStats(B.s.id);
+    assert.ok(sa.totalOrders > 0 && sb.totalOrders > 0);
+    const allOrders = await db.select().from(schema.orders);
+    assert.equal(sa.totalOrders + sb.totalOrders, allOrders.length);
+  });
+
+  /* ───────── Accounting ───────── */
+  console.log("\nAccounting");
+  await test("revenue ≠ profit: profit = revenue − cost of goods − expenses", async () => {
+    const { kabulDate } = await import("../src/lib/dates");
+    const today = kabulDate();
+    await db.insert(schema.expenses).values([
+      { shopId: A.s.id, category: "materials", amount: 300, spentOn: today },
+      { shopId: B.s.id, category: "other", amount: 9999, spentOn: today },
+    ]);
+    const s = await seller.getFinanceSummary(A.s.id, today, today);
+    // Completed order: 2 × A1 @1000 (cost 600) + delivery 100 → income 2100, COGS 1200, expenses 300
+    assert.equal(s.income, 2100);
+    assert.equal(s.cogs, 1200);
+    assert.equal(s.expenseTotal, 300);
+    assert.equal(s.profit, 2100 - 1200 - 300);
+    assert.equal(s.expenses.length, 1, "B's expense not included");
+    const stats = await seller.getDashboardStats(A.s.id);
+    assert.equal(stats.estimatedProfit, s.profit);
+  });
+  await test("expense amounts must be positive (DB constraint)", async () => {
+    await assert.rejects(() => db.insert(schema.expenses).values({ shopId: A.s.id, category: "other", amount: 0, spentOn: "2026-01-01" }));
+  });
+
+  /* ───────── Public catalog ───────── */
+  console.log("\nMarketplace");
+  await test("search (Dari), category, price filters and sorting work", async () => {
+    await db.insert(schema.products).values({ shopId: A.s.id, categoryId: cat.id, title: "پیراهن گلدوزی", price: 3000, stock: 4 });
+    const byText = await catalog.listProducts({ q: "پیراهن" });
+    assert.equal(byText.items.length, 1);
+    assert.equal((await catalog.listProducts({ q: "پ%" })).items.length, 0, "% is escaped, not a wildcard");
+    assert.ok((await catalog.listProducts({ category: "clothing" })).items.length >= 2);
+    assert.equal((await catalog.listProducts({ category: "nope" })).items.length, 0);
+    const asc = (await catalog.listProducts({ sort: "price_asc" })).items.map((i) => i.price);
+    assert.deepEqual(asc, [...asc].sort((a, b) => a - b));
+    assert.ok((await catalog.listProducts({ min: 2500 })).items.every((i) => i.price >= 2500));
+  });
+  await test("moderated products and suspended shops vanish from the public catalog", async () => {
+    const p = await prod(A.s.id, "moderate-me", 100, 1);
+    assert.ok(await catalog.getProductDetail(p.id));
+    await db.update(schema.products).set({ status: "hidden" }).where(eq(schema.products.id, p.id));
+    assert.equal(await catalog.getProductDetail(p.id), null);
+    assert.ok((await catalog.listProducts({ q: "moderate-me" })).items.length === 0);
+    await db.update(schema.shops).set({ status: "suspended" }).where(eq(schema.shops.id, A.s.id));
+    assert.equal(await catalog.getShopBySlug("shop-a"), null);
+    assert.ok((await catalog.listProducts({})).items.every((i) => i.shopId !== A.s.id));
+    await db.update(schema.shops).set({ status: "active" }).where(eq(schema.shops.id, A.s.id));
+  });
+  await test("deleting a product keeps order history intact", async () => {
+    const p = await prod(B.s.id, "to-delete", 100, 5);
+    const r = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000020" }));
+    if (!r.ok) throw new Error("setup");
+    await db.delete(schema.products).where(eq(schema.products.id, p.id));
+    const o = await getOrderByCode(r.orders[0].code);
+    assert.equal(o!.items[0].title, "to-delete");
+    assert.equal(o!.items[0].productId, null);
+  });
+
+  console.log(`\n${failed === 0 ? "✅" : "❌"}  ${passed} passed, ${failed} failed\n`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

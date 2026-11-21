@@ -1,0 +1,217 @@
+import { z } from "zod";
+import { t } from "@/i18n";
+import { isEnabledCity } from "@/config/cities";
+import { SLUG_RE, isReservedSlug } from "./slug";
+import { isTrustedImageUrl } from "./storage";
+import { normalizePhone, normalizeText, toLatinDigits } from "./format";
+
+/* ───── Field building blocks ───── */
+const clean = (v: string) => normalizeText(v);
+
+export const text = (min: number, max: number, minMsg: string = t.v.required, maxMsg: string = t.v.nameLong) =>
+  z.string({ error: t.v.required }).transform(clean).pipe(z.string().min(min, minMsg).max(max, maxMsg));
+
+export const optionalText = (max: number, maxMsg: string = t.v.descLong) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v ? clean(v) : ""))
+    .pipe(z.string().max(max, maxMsg))
+    .transform((v) => v || null);
+
+export const phone = z
+  .string({ error: t.v.required })
+  .refine((v) => normalizePhone(v) !== null, t.v.phone)
+  .transform((v) => normalizePhone(v)!);
+
+export const optionalPhone = z
+  .string()
+  .optional()
+  .transform((v) => (v ?? "").trim())
+  .refine((v) => v === "" || normalizePhone(v) !== null, t.v.phone)
+  .transform((v) => (v ? normalizePhone(v)! : null));
+
+export const intField = (min: number, max: number, msg: string, maxMsg: string = msg) =>
+  z
+    .string({ error: msg })
+    .transform((v) => toLatinDigits(v).trim())
+    .refine((v) => /^\d{1,12}$/.test(v), msg)
+    .transform(Number)
+    .pipe(z.number().int().min(min, msg).max(max, maxMsg));
+
+export const optionalInt = (min: number, max: number, msg: string) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => toLatinDigits(v ?? "").trim())
+    .refine((v) => v === "" || /^\d{1,12}$/.test(v), msg)
+    .transform((v) => (v === "" ? null : Number(v)))
+    .refine((v) => v === null || (v >= min && v <= max), msg);
+
+export const imageUrl = z.string().refine(isTrustedImageUrl, t.v.image);
+export const optionalImage = z
+  .string()
+  .optional()
+  .transform((v) => (v ?? "").trim())
+  .refine((v) => v === "" || isTrustedImageUrl(v), t.v.image)
+  .transform((v) => v || null);
+
+const checkbox = z
+  .string()
+  .optional()
+  .transform((v) => v === "on" || v === "true" || v === "1");
+
+const uuid = z.string().uuid(t.v.notFound);
+
+/** Hidden input carrying a JSON array of image URLs → string[] */
+const imageList = (max: number) =>
+  z
+    .string()
+    .optional()
+    .transform((v, ctx) => {
+      try {
+        const arr = JSON.parse(v || "[]");
+        return Array.isArray(arr) ? arr.map(String) : [];
+      } catch {
+        ctx.issues.push({ code: "custom", message: t.v.image, input: v });
+        return z.NEVER;
+      }
+    })
+    .pipe(z.array(imageUrl).max(max, t.v.image));
+
+/* ───── Schemas ───── */
+export const loginSchema = z.object({
+  phone,
+  password: z.string({ error: t.v.required }).min(1, t.v.required).max(200),
+});
+
+export const registerSchema = z
+  .object({
+    name: text(2, 60, t.v.nameShort),
+    phone,
+    password: z.string({ error: t.v.required }).min(8, t.v.passwordShort).max(100, t.v.passwordLong),
+    confirm: z.string({ error: t.v.required }),
+  })
+  .refine((d) => d.password === d.confirm, { path: ["confirm"], message: t.v.passwordMismatch });
+
+export const slugField = z
+  .string()
+  .optional()
+  .transform((v) => (v ?? "").trim().toLowerCase())
+  .refine((v) => v === "" || (SLUG_RE.test(v) && !isReservedSlug(v)), t.v.slug);
+
+export const onboardingSchema = z.object({
+  sellerName: text(2, 60, t.v.nameShort),
+  shopName: text(2, 60, t.v.nameShort),
+  slug: slugField,
+  description: optionalText(600),
+  city: z.string().refine(isEnabledCity, t.v.cityInvalid),
+  neighborhood: optionalText(60),
+  whatsapp: optionalPhone,
+  avatarUrl: optionalImage,
+  logoUrl: optionalImage,
+  coverUrl: optionalImage,
+});
+
+export const shopSettingsSchema = z.object({
+  shopName: text(2, 60, t.v.nameShort),
+  description: optionalText(600),
+  city: z.string().refine(isEnabledCity, t.v.cityInvalid),
+  neighborhood: optionalText(60),
+  whatsapp: optionalPhone,
+  logoUrl: optionalImage,
+  coverUrl: optionalImage,
+  acceptsOrders: checkbox,
+  deliveryAreas: optionalText(300),
+  deliveryFee: optionalInt(0, 100000, t.v.amount),
+  paymentNote: optionalText(300),
+});
+
+export const productSchema = z.object({
+  title: text(2, 100, t.v.nameShort, t.v.nameLong),
+  description: optionalText(2000),
+  price: intField(1, 100_000_000, t.v.price, t.v.priceMax),
+  costPrice: optionalInt(0, 100_000_000, t.v.price),
+  stock: intField(0, 100000, t.v.stock),
+  categoryId: z
+    .string()
+    .optional()
+    .transform((v) => v || null)
+    .refine((v) => v === null || uuid.safeParse(v).success, t.v.required),
+  available: checkbox,
+  images: imageList(6),
+});
+
+export const checkoutSchema = z.object({
+  name: text(2, 60, t.v.nameShort),
+  phone,
+  city: z.string().refine(isEnabledCity, t.v.cityInvalid),
+  address: text(5, 300, t.v.address, t.v.descLong),
+  note: optionalText(300),
+  items: z
+    .string()
+    .transform((v, ctx) => {
+      try {
+        return JSON.parse(v);
+      } catch {
+        ctx.issues.push({ code: "custom", message: t.v.cartEmpty, input: v });
+        return z.NEVER;
+      }
+    })
+    .pipe(
+      z
+        .array(z.object({ productId: uuid, quantity: z.number().int().min(1, t.v.quantity).max(100, t.v.quantity) }))
+        .min(1, t.v.cartEmpty)
+        .max(60, t.v.cartEmpty),
+    ),
+});
+export type CheckoutInput = z.infer<typeof checkoutSchema>;
+
+export const expenseSchema = z.object({
+  category: z.enum(["materials", "packaging", "transport", "tools", "rent_utilities", "marketing", "wages", "other"], {
+    error: t.v.required,
+  }),
+  amount: intField(1, 1_000_000_000, t.v.amount),
+  spentOn: z
+    .string({ error: t.v.date })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, t.v.date)
+    .refine((v) => !Number.isNaN(Date.parse(v)), t.v.date),
+  note: optionalText(200),
+});
+
+export const reportSchema = z.object({
+  productId: uuid,
+  reason: text(2, 80),
+  details: optionalText(500),
+  contact: optionalText(60),
+});
+
+export const categorySchema = z.object({
+  nameFa: text(2, 40, t.v.nameShort),
+  slug: z
+    .string({ error: t.v.required })
+    .transform((v) => v.trim().toLowerCase())
+    .pipe(z.string().regex(/^[a-z0-9-]{2,30}$/, t.v.slug)),
+  icon: z.string().default("package"),
+  sortOrder: optionalInt(0, 999, t.v.required),
+});
+
+export const passwordChangeSchema = z
+  .object({
+    current: z.string({ error: t.v.required }).min(1, t.v.required),
+    password: z.string({ error: t.v.required }).min(8, t.v.passwordShort).max(100, t.v.passwordLong),
+    confirm: z.string({ error: t.v.required }),
+  })
+  .refine((d) => d.password === d.confirm, { path: ["confirm"], message: t.v.passwordMismatch });
+
+/* ───── Helpers ───── */
+export const formToObject = (fd: FormData): Record<string, string> => {
+  const o: Record<string, string> = {};
+  for (const [k, v] of fd.entries()) if (typeof v === "string" && !k.startsWith("$ACTION")) o[k] = v;
+  return o;
+};
+
+export const isUuid = (v: string) => uuid.safeParse(v).success;
+
+/** Escape % _ \ so user text can be used safely inside ILIKE patterns. */
+export const likeEscape = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m);

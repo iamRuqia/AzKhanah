@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* ───────── AZ KHANA design tokens ─────────
+   Emerald = growth & trust · Saffron = warmth (Afghan saffron) · warm-white canvas */
+@theme {
+  --font-sans: "Vazirmatn Variable", "Vazirmatn", "Segoe UI", Tahoma, system-ui, sans-serif;
+
+  --color-brand-50: #effaf3;
+  --color-brand-100: #d7f2e1;
+  --color-brand-200: #b2e4c4;
+  --color-brand-300: #82cfa0;
+  --color-brand-400: #4fb47c;
+  --color-brand-500: #2c9a60;
+  --color-brand-600: #1e7f4d;
+  --color-brand-700: #196541;
+  --color-brand-800: #165036;
+  --color-brand-900: #123f2c;
+
+  --color-saffron-50: #fff8eb;
+  --color-saffron-100: #ffeccb;
+  --color-saffron-200: #fed998;
+  --color-saffron-400: #f6b73c;
+  --color-saffron-500: #ee9a14;
+  --color-saffron-600: #cf7a0b;
+
+  --color-ink: #1a2a22;
+  --color-muted: #5b6a62;
+  --color-faint: #8a978f;
+  --color-line: #e8e3d7;
+  --color-canvas: #faf8f2;
+  --color-surface: #fffefb;
+  --color-sand: #f3efe4;
+
+  --shadow-card: 0 1px 2px rgb(26 42 34 / 0.05), 0 4px 14px -6px rgb(26 42 34 / 0.08);
+  --shadow-pop: 0 10px 30px -10px rgb(26 42 34 / 0.25);
+
+  --animate-fade-up: fade-up 0.5s ease-out both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-toast: toast-in 0.25s ease-out both;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  h1, h2, h3, h4 { line-height: 1.35; letter-spacing: -0.005em; }
+  button, input, select, textarea { font: inherit; }
+  :focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: var(--color-brand-200); }
+  img { max-width: 100%; }
+  /* Numbers, phones and codes read left-to-right inside RTL text */
+  .ltr { direction: ltr; unicode-bidi: isolate; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+}
+
+@layer utilities {
+  .skeleton {
+    background: linear-gradient(90deg, var(--color-sand) 25%, #fbf8ef 50%, var(--color-sand) 75%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
+  .scroll-x { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .scroll-x::-webkit-scrollbar { display: none; }
+  .pb-safe { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+  .pattern-dots {
+    background-image: radial-gradient(rgb(30 127 77 / 0.1) 1.2px, transparent 1.2px);
+    background-size: 18px 18px;
+  }
+}
