@@ -36,7 +36,7 @@ export default async function OrderPage({ params }: { params: Promise<{ code: st
       <Card className="space-y-3 p-5">
         <OrderTimeline status={order.status} />
         <p className="text-center text-sm text-muted">{t.statusHelp[order.status]}</p>
-        {order.status === "rejected" && order.rejectReason && <p className="text-center text-sm">{O.rejectReason}: {order.rejectReason}</p>}
+        {(order.status === "rejected" || order.status === "cancelled") && order.rejectReason && <p className="text-center text-sm">{order.rejectReason}</p>}
       </Card>
 
       <Card className="overflow-hidden">

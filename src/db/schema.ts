@@ -273,6 +273,30 @@ export const expenses = pgTable(
   ],
 );
 
+/**
+ * Sales made outside the app (WhatsApp, in person). Counted as income in the accounting reports
+ * so sellers' revenue and profit are not understated. `cost` is the seller's cost for that sale (optional).
+ */
+export const manualSales = pgTable(
+  "manual_sales",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopId: uuid("shop_id")
+      .notNull()
+      .references(() => shops.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+    cost: integer("cost").notNull().default(0),
+    note: text("note"),
+    soldOn: date("sold_on").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("manual_sales_shop_date_idx").on(t.shopId, t.soldOn),
+    check("manual_sales_amount_pos", sql`${t.amount} > 0`),
+    check("manual_sales_cost_nonneg", sql`${t.cost} >= 0`),
+  ],
+);
+
 /* ───────────── Trust & safety ───────────── */
 /** Future-ready: reviews are modelled but not exposed in the MVP UI. */
 export const reviews = pgTable(

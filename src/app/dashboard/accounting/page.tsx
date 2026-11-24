@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight, Info, Receipt, TrendingUp, Wallet } from "lucide-react";
-import { deleteExpenseAction } from "@/actions/accounting";
+import { deleteExpenseAction, deleteManualSaleAction } from "@/actions/accounting";
 import { ConfirmButton } from "@/components/confirm-button";
 import { ExpenseForm } from "@/components/expense-form";
+import { ManualSaleForm } from "@/components/manual-sale-form";
 import { Badge, Card, EmptyState, PageHeader, StatCard } from "@/components/ui";
 import { getFinanceSummary } from "@/data/seller";
 import { t } from "@/i18n";
@@ -77,7 +78,7 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
 
       {/* Summary: revenue and profit are deliberately separate */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label={A.income} value={fmtMoney(s.income)} hint={`${fmtNum(s.completed)} ${A.ordersCompleted}`} icon={<Receipt className="size-5" />} />
+        <StatCard label={A.income} value={fmtMoney(s.income)} hint={`${fmtNum(s.completed)} ${A.ordersCompleted}${s.manualSales.length ? ` · ${fmtNum(s.manualSales.length)} ${A.manualCount}` : ""}`} icon={<Receipt className="size-5" />} />
         <StatCard label={A.cogs} value={fmtMoney(s.cogs)} hint={A.cogsHint} tone="ink" />
         <StatCard label={A.expenses} value={fmtMoney(s.expenseTotal)} icon={<Wallet className="size-5" />} tone="saffron" />
         <div className={clsx("rounded-2xl border p-4 shadow-card sm:p-5", s.profit >= 0 ? "border-brand-300 bg-brand-50" : "border-red-200 bg-red-50")}>
@@ -99,6 +100,29 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
 
       <div className="mt-6 grid gap-6 lg:grid-cols-5">
         <div className="space-y-6 lg:col-span-3">
+          <section>
+            <h2 className="mb-3 text-lg font-extrabold">{A.manualList}</h2>
+            {s.manualSales.length === 0 ? (
+              <EmptyState icon={<Receipt className="size-7" />} title={A.noManual} body={A.manualIntro} />
+            ) : (
+              <Card className="divide-y divide-line">
+                {s.manualSales.map((m) => (
+                  <div key={m.id} className="flex items-center gap-3 p-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-xs text-faint">{fmtDate(isoToDate(m.soldOn))}</span>
+                      {m.note && <p className="mt-0.5 truncate text-sm text-muted">{m.note}</p>}
+                      {m.cost > 0 && <p className="text-xs text-faint">{A.cogs}: {fmtMoney(m.cost)}</p>}
+                    </div>
+                    <p className="font-extrabold tabular-nums text-brand-800">{fmtMoney(m.amount)}</p>
+                    <ConfirmButton action={deleteManualSaleAction.bind(null, m.id)} variant="ghost" size="sm">
+                      {t.common.delete}
+                    </ConfirmButton>
+                  </div>
+                ))}
+              </Card>
+            )}
+          </section>
+
           <section>
             <h2 className="mb-3 text-lg font-extrabold">{A.expensesList}</h2>
             {s.expenses.length === 0 ? (
@@ -144,10 +168,17 @@ export default async function AccountingPage({ searchParams }: { searchParams: P
           )}
         </div>
 
-        <Card className="h-fit space-y-4 p-5 lg:col-span-2">
-          <h2 className="text-lg font-extrabold">{A.addExpense}</h2>
-          <ExpenseForm today={today} />
-        </Card>
+        <div className="h-fit space-y-6 lg:col-span-2">
+          <Card className="space-y-4 p-5">
+            <h2 className="text-lg font-extrabold">{A.manualTitle}</h2>
+            <p className="text-sm leading-7 text-muted">{A.manualIntro}</p>
+            <ManualSaleForm today={today} />
+          </Card>
+          <Card className="space-y-4 p-5">
+            <h2 className="text-lg font-extrabold">{A.addExpense}</h2>
+            <ExpenseForm today={today} />
+          </Card>
+        </div>
       </div>
     </>
   );

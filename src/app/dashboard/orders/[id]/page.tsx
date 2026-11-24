@@ -52,7 +52,7 @@ export default async function SellerOrderPage({ params }: { params: Promise<{ id
 
       <Card className="p-5">
         <OrderTimeline status={order.status} />
-        {order.status === "rejected" && order.rejectReason && (
+        {(order.status === "rejected" || order.status === "cancelled") && order.rejectReason && (
           <p className="mt-4 text-sm text-muted">
             {t.order.rejectReason}: {order.rejectReason}
           </p>

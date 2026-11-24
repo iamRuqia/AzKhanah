@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { Shop, User } from "@/db/schema";
 
@@ -38,6 +38,15 @@ export async function endSession(): Promise<void> {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) await db.delete(schema.sessions).where(eq(schema.sessions.id, hashToken(token)));
   jar.delete(SESSION_COOKIE);
+}
+
+/** Sign the user out everywhere EXCEPT the device making this request (used after a password change). */
+export async function destroyOtherSessions(userId: string): Promise<void> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const keep = token ? hashToken(token) : null;
+  await db
+    .delete(schema.sessions)
+    .where(keep ? and(eq(schema.sessions.userId, userId), ne(schema.sessions.id, keep)) : eq(schema.sessions.userId, userId));
 }
 
 export async function destroyUserSessions(userId: string): Promise<void> {

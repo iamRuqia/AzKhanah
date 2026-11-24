@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { OrderStatus } from "@/db/schema";
 import { t, fill } from "@/i18n";
@@ -59,6 +59,9 @@ export async function placeOrders(input: CheckoutInput): Promise<PlaceResult> {
     if (!r.acceptsOrders) return { ok: false, error: fill(t.cart.shopClosed, { shop: r.shopName }) };
     byShop.set(r.shopId, [...(byShop.get(r.shopId) ?? []), r]);
   }
+
+  // Give back stock held by orders the seller never answered, so it is available to this buyer.
+  await releaseStaleOrders({ shopIds: [...byShop.keys()], force: true }).catch(() => 0);
 
   try {
     const placed = await db.transaction(async (tx) => {
@@ -137,7 +140,7 @@ export type TransitionResult = { ok: true } | { ok: false; error: string };
 export async function transitionOrder(args: {
   orderId: string;
   to: OrderStatus;
-  actor: "seller" | "customer";
+  actor: "seller" | "customer" | "system";
   shopId?: string;
   reason?: string | null;
 }): Promise<TransitionResult> {
@@ -151,6 +154,7 @@ export async function transitionOrder(args: {
         .limit(1);
       if (!order) throw new OrderError(t.v.notFound);
 
+      // customers and the expiry sweep may only cancel a still-pending order
       const allowed = actor === "seller" ? SELLER_TRANSITIONS[order.status] : order.status === "pending" ? (["cancelled"] as OrderStatus[]) : [];
       if (!allowed.includes(to)) throw new OrderError(t.orders.invalidTransition);
 
@@ -161,7 +165,7 @@ export async function transitionOrder(args: {
           status: to,
           updatedAt: new Date(),
           completedAt: to === "completed" ? new Date() : undefined,
-          rejectReason: to === "rejected" ? (reason ?? null) : undefined,
+          rejectReason: to === "rejected" || to === "cancelled" ? (reason ?? null) : undefined,
         })
         .where(and(eq(orders.id, orderId), eq(orders.status, order.status)))
         .returning({ id: orders.id });
@@ -188,6 +192,40 @@ export async function transitionOrder(args: {
     console.error("transitionOrder failed", e);
     return { ok: false, error: t.common.unknownError };
   }
+}
+
+/** Hours a pending order may wait for the seller before it is cancelled automatically (stock is released). */
+const PENDING_TTL_HOURS = Number(process.env.PENDING_ORDER_TTL_HOURS) || 48;
+let lastSweep = 0; // per-process throttle for the unscoped/background sweep
+
+/**
+ * Cancels pending orders the seller never answered, returning their reserved stock. Without this, a fake or
+ * forgotten order would hold stock forever. There is no scheduler, so this runs opportunistically:
+ *  - right before an order is placed in a shop (scoped, unthrottled), and
+ *  - when a seller opens their dashboard (throttled to once a minute per process).
+ */
+export async function releaseStaleOrders(opts: { shopIds?: string[]; force?: boolean; ttlHours?: number } = {}): Promise<number> {
+  const now = Date.now();
+  if (!opts.force && now - lastSweep < 60_000) return 0;
+  if (!opts.force) lastSweep = now;
+  const cutoff = new Date(now - (opts.ttlHours ?? PENDING_TTL_HOURS) * 3_600_000);
+  const stale = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.status, "pending"),
+        lt(orders.createdAt, cutoff),
+        opts.shopIds?.length ? inArray(orders.shopId, opts.shopIds) : undefined,
+      ),
+    )
+    .limit(100);
+  let n = 0;
+  for (const o of stale) {
+    const r = await transitionOrder({ orderId: o.id, to: "cancelled", actor: "system", reason: t.orders.expiredReason });
+    if (r.ok) n++;
+  }
+  return n;
 }
 
 /** Public order view by tracking code (the code is an unguessable 50-bit secret). */

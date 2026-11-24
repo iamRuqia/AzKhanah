@@ -5,7 +5,7 @@ import { addDays, kabulDate } from "@/lib/dates";
 import { likeEscape } from "@/lib/validation";
 import { normalizeText, toLatinDigits } from "@/lib/format";
 
-const { orders, orderItems, products, productImages, categories, customers, expenses } = schema;
+const { orders, orderItems, products, productImages, categories, customers, expenses, manualSales } = schema;
 
 /**
  * Every function here takes `shopId` as its first argument and filters by it.
@@ -45,6 +45,15 @@ export async function getDashboardStats(shopId: string) {
     .from(products)
     .where(eq(products.shopId, shopId));
 
+  const [man] = await db
+    .select({
+      total: sql<number>`coalesce(sum(amount), 0)`.mapWith(Number),
+      cost: sql<number>`coalesce(sum(cost), 0)`.mapWith(Number),
+      today: sql<number>`coalesce(sum(amount) filter (where sold_on = ${TODAY}), 0)`.mapWith(Number),
+    })
+    .from(manualSales)
+    .where(eq(manualSales.shopId, shopId));
+
   // Last 7 days of booked sales (Kabul days), zero-filled
   const from = addDays(kabulDate(), -6);
   const perDay = await db
@@ -56,16 +65,34 @@ export async function getDashboardStats(shopId: string) {
     .from(orders)
     .where(and(eq(orders.shopId, shopId), sql`${COUNTED}`, sql`${DAY("created_at")} >= ${from}::date`))
     .groupBy(DAY("created_at"));
+  // Sales recorded by hand (WhatsApp / in person) count too
+  const manualPerDay = await db
+    .select({
+      day: sql<string>`${manualSales.soldOn}::text`,
+      total: sql<number>`coalesce(sum(amount), 0)`.mapWith(Number),
+      n: sql<number>`count(*)`.mapWith(Number),
+    })
+    .from(manualSales)
+    .where(and(eq(manualSales.shopId, shopId), sql`sold_on >= ${from}::date`))
+    .groupBy(manualSales.soldOn);
+  const manualByDay = new Map(manualPerDay.map((r) => [r.day, r]));
   const byDay = new Map(perDay.map((r) => [r.day, r]));
   const week = Array.from({ length: 7 }, (_, i) => {
     const day = addDays(from, i);
-    return { day, total: byDay.get(day)?.total ?? 0, count: byDay.get(day)?.n ?? 0 };
+    return {
+      day,
+      total: (byDay.get(day)?.total ?? 0) + (manualByDay.get(day)?.total ?? 0),
+      count: (byDay.get(day)?.n ?? 0) + (manualByDay.get(day)?.n ?? 0),
+    };
   });
 
   return {
     ...agg,
+    todaySales: agg.todaySales + man.today,
+    revenue: agg.revenue + man.total,
+    manualRevenue: man.total,
     totalProducts: prodRow.n,
-    estimatedProfit: agg.revenue - cogsRow.cogs - expRow.total,
+    estimatedProfit: agg.revenue + man.total - cogsRow.cogs - man.cost - expRow.total,
     week,
   };
 }
@@ -224,6 +251,20 @@ export async function getFinanceSummary(shopId: string, from: string, to: string
     .where(and(eq(expenses.shopId, shopId), sql`${expenses.spentOn} between ${from}::date and ${to}::date`))
     .orderBy(desc(expenses.spentOn), desc(expenses.createdAt));
 
+  const manualRows = await db
+    .select({
+      id: manualSales.id,
+      amount: manualSales.amount,
+      cost: manualSales.cost,
+      note: manualSales.note,
+      soldOn: sql<string>`${manualSales.soldOn}::text`,
+    })
+    .from(manualSales)
+    .where(and(eq(manualSales.shopId, shopId), sql`${manualSales.soldOn} between ${from}::date and ${to}::date`))
+    .orderBy(desc(manualSales.soldOn), desc(manualSales.createdAt));
+  const manualIncome = manualRows.reduce((s, r) => s + r.amount, 0);
+  const manualCost = manualRows.reduce((s, r) => s + r.cost, 0);
+
   const expenseTotal = expenseRows.reduce((s, e) => s + e.amount, 0);
   const byCategory = new Map<string, number>();
   for (const e of expenseRows) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.amount);
@@ -231,11 +272,14 @@ export async function getFinanceSummary(shopId: string, from: string, to: string
   return {
     from,
     to,
-    income: inc.income,
+    income: inc.income + manualIncome,
+    orderIncome: inc.income,
+    manualIncome,
+    manualSales: manualRows,
     completed: inc.completed,
-    cogs: cg.cogs,
+    cogs: cg.cogs + manualCost,
     expenseTotal,
-    profit: inc.income - cg.cogs - expenseTotal,
+    profit: inc.income + manualIncome - cg.cogs - manualCost - expenseTotal,
     expenses: expenseRows,
     byCategory: [...byCategory.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
   };

@@ -11,6 +11,7 @@ const tabs = [
   { href: "/admin/shops", label: t.admin.shops },
   { href: "/admin/categories", label: t.admin.categories },
   { href: "/admin/reports", label: t.admin.reports },
+  { href: "/admin/account", label: t.admin.account },
 ];
 
 export function AdminNav() {

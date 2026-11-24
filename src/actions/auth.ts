@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { t } from "@/i18n";
-import { endSession, getCurrentUser, hashPassword, homeFor, startSession, verifyPassword } from "@/lib/auth";
+import { destroyOtherSessions, endSession, getCurrentUser, hashPassword, homeFor, startSession, verifyPassword } from "@/lib/auth";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
 import { limitByIp, rateLimit } from "@/lib/rate-limit";
 import { formToObject, loginSchema, passwordChangeSchema, registerSchema } from "@/lib/validation";
@@ -69,5 +69,6 @@ export async function changePasswordAction(_prev: FormState, fd: FormData): Prom
     .update(schema.users)
     .set({ passwordHash: await hashPassword(parsed.data.password) })
     .where(eq(schema.users.id, user.id));
+  await destroyOtherSessions(user.id); // a stolen/forgotten session must not survive a password change
   return { ok: true, message: t.settings.passwordChanged };
 }

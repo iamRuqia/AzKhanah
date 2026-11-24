@@ -179,6 +179,16 @@ export const expenseSchema = z.object({
   note: optionalText(200),
 });
 
+export const manualSaleSchema = z.object({
+  amount: intField(1, 1_000_000_000, t.v.amount),
+  cost: optionalInt(0, 1_000_000_000, t.v.amount),
+  soldOn: z
+    .string({ error: t.v.date })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, t.v.date)
+    .refine((v) => !Number.isNaN(Date.parse(v)), t.v.date),
+  note: optionalText(200),
+});
+
 export const reportSchema = z.object({
   productId: uuid,
   reason: text(2, 80),

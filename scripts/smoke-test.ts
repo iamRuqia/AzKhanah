@@ -1,7 +1,7 @@
 import "./test-env"; // FIRST: isolated temp database
 import { strict as assert } from "node:assert";
 import path from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "../src/db";
 
 let passed = 0;
@@ -13,7 +13,7 @@ async function test(name: string, fn: () => Promise<void> | void) {
     console.log(`  ✔ ${name}`);
   } catch (e) {
     failed++;
-    console.log(`  ✘ ${name}\n      ${(e as Error).message.split("\n")[0]}`);
+    console.log(`  ✘ ${name}\n      ${(e as Error).message.replace(/\s+/g, " ").slice(0, 400)}`);
   }
 }
 
@@ -275,6 +275,47 @@ async function main() {
     assert.equal((await transitionOrder({ orderId: id, to: "accepted", actor: "customer" })).ok, false);
     assert.equal((await transitionOrder({ orderId: id, to: "completed", actor: "customer" })).ok, false);
   });
+  await test("unanswered pending orders expire: stock returns and a reason is stored; fresh/accepted orders are untouched", async () => {
+    const { releaseStaleOrders } = await import("../src/lib/orders-service");
+    const p = await prod(B.s.id, "expire-me", 100, 5);
+    const place = async (phone: string) => {
+      const r = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone }));
+      if (!r.ok) throw new Error("setup: " + r.error);
+      return (await getOrderByCode(r.orders[0].code))!.order.id;
+    };
+    const stale = await place("0790000031");
+    const fresh = await place("0790000032");
+    const accepted = await place("0790000033");
+    await transitionOrder({ orderId: accepted, to: "accepted", actor: "seller", shopId: B.s.id });
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    await db.update(schema.orders).set({ createdAt: old }).where(inArray(schema.orders.id, [stale, accepted]));
+    assert.equal((await stock(p.id)).stock, 2);
+
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id], force: true }), 0, "sweep scoped to another shop does nothing");
+    assert.equal(await releaseStaleOrders({ shopIds: [B.s.id], force: true }), 1);
+
+    const status = async (id: string) => (await db.select().from(schema.orders).where(eq(schema.orders.id, id)))[0];
+    assert.equal((await status(stale)).status, "cancelled");
+    assert.match((await status(stale)).rejectReason ?? "", /خودکار/);
+    assert.equal((await status(fresh)).status, "pending", "recent order kept");
+    assert.equal((await status(accepted)).status, "accepted", "old but already accepted: kept");
+    assert.equal((await stock(p.id)).stock, 3, "one unit back on the shelf");
+    assert.equal(await releaseStaleOrders({ shopIds: [B.s.id], force: true }), 0, "idempotent");
+  });
+  await test("a stale order holding the LAST item no longer blocks a new buyer", async () => {
+    const p = await prod(B.s.id, "last-unit", 100, 1);
+    const first = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000041" }));
+    assert.ok(first.ok);
+    assert.equal((await stock(p.id)).stock, 0);
+    const second = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000042" }));
+    assert.equal(second.ok, false, "genuinely sold out while the first order is fresh");
+    if (!first.ok) return;
+    const id = (await getOrderByCode(first.orders[0].code))!.order.id;
+    await db.update(schema.orders).set({ createdAt: new Date(Date.now() - 72 * 3_600_000) }).where(eq(schema.orders.id, id));
+    const third = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000043" }));
+    assert.ok(third.ok, "stale hold released, new buyer succeeds");
+    assert.equal((await stock(p.id)).stock, 0);
+  });
   await test("tracking codes: malformed or unknown codes return nothing", async () => {
     assert.equal(await getOrderByCode("AK-AAAAAAAAAA"), null);
     assert.equal(await getOrderByCode("' OR 1=1 --"), null);
@@ -326,6 +367,41 @@ async function main() {
     assert.equal(s.expenses.length, 1, "B's expense not included");
     const stats = await seller.getDashboardStats(A.s.id);
     assert.equal(stats.estimatedProfit, s.profit);
+  });
+  await test("manual (WhatsApp / in-person) sales count in income, cost, profit and the dashboard; isolated per shop", async () => {
+    const { kabulDate } = await import("../src/lib/dates");
+    const today = kabulDate();
+    const a0 = await seller.getFinanceSummary(A.s.id, today, today);
+    const b0 = await seller.getFinanceSummary(B.s.id, today, today);
+    const d0 = await seller.getDashboardStats(A.s.id);
+
+    await db.insert(schema.manualSales).values({ shopId: A.s.id, amount: 500, cost: 200, soldOn: today, note: "واتساپ" });
+
+    const a1 = await seller.getFinanceSummary(A.s.id, today, today);
+    assert.equal(a1.income, a0.income + 500);
+    assert.equal(a1.cogs, a0.cogs + 200);
+    assert.equal(a1.profit, a0.profit + 300);
+    assert.equal(a1.manualIncome, 500);
+    assert.equal(a1.orderIncome, a0.orderIncome, "order income unchanged");
+    assert.equal(a1.manualSales.length, 1);
+
+    const b1 = await seller.getFinanceSummary(B.s.id, today, today);
+    assert.equal(b1.income, b0.income, "other shop unaffected");
+    assert.equal(b1.profit, b0.profit);
+    assert.equal(b1.manualSales.length, 0);
+
+    const d1 = await seller.getDashboardStats(A.s.id);
+    assert.equal(d1.revenue, d0.revenue + 500);
+    assert.equal(d1.estimatedProfit, d0.estimatedProfit + 300);
+    assert.equal(d1.todaySales, d0.todaySales + 500);
+    assert.equal(d1.week[6].total, d0.week[6].total + 500, "today's bar in the 7-day chart includes it");
+
+    await assert.rejects(() => db.insert(schema.manualSales).values({ shopId: A.s.id, amount: 0, soldOn: today }));
+    await assert.rejects(() => db.insert(schema.manualSales).values({ shopId: A.s.id, amount: 10, cost: -1, soldOn: today }));
+    const v = await import("../src/lib/validation");
+    assert.equal(v.manualSaleSchema.parse({ amount: "۱۲۵۰", cost: "", soldOn: today }).amount, 1250);
+    assert.equal(v.manualSaleSchema.parse({ amount: "۱۲۵۰", cost: "", soldOn: today }).cost, null);
+    assert.equal(v.manualSaleSchema.safeParse({ amount: "0", soldOn: today }).success, false);
   });
   await test("expense amounts must be positive (DB constraint)", async () => {
     await assert.rejects(() => db.insert(schema.expenses).values({ shopId: A.s.id, category: "other", amount: 0, spentOn: "2026-01-01" }));
