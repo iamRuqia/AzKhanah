@@ -6,9 +6,9 @@ const MAP: Record<string, string> = {
   ق: "q", ک: "k", گ: "g", ل: "l", م: "m", ن: "n", و: "o", ه: "h", ی: "i", ء: "", ئ: "i", ؤ: "o", ة: "h",
 };
 
-/** "خیاطی گل‌ها" → "khiati-golha". Falls back to a random id if nothing usable remains. */
-export function slugify(input: string): string {
-  const latin = [...input.toLowerCase()]
+/** Turns anything typed (Dari, English, capitals, spaces, symbols) into a clean address piece. May be short or empty. */
+export function cleanSlug(input: string): string {
+  return [...input.toLowerCase()]
     .map((ch) => (ch in MAP ? MAP[ch] : ch))
     .join("")
     .normalize("NFKD")
@@ -17,10 +17,13 @@ export function slugify(input: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/g, "");
-  return latin.length >= 3 ? latin : `shop-${randomBytes(3).toString("hex")}`;
 }
 
-export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/;
+/** "خیاطی گل‌ها" → "khiati-golha". Falls back to a random id if nothing usable remains. */
+export function slugify(input: string): string {
+  const latin = cleanSlug(input);
+  return latin.length >= 3 ? latin : `shop-${randomBytes(3).toString("hex")}`;
+}
 
 const RESERVED = new Set([
   "admin", "api", "login", "register", "dashboard", "onboarding", "shop", "shops", "product",

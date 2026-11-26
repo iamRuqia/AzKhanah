@@ -121,6 +121,16 @@ async function main() {
     assert.match(slugify("خیاطی گل سرخ"), /^[a-z0-9-]{3,40}$/);
     assert.match(slugify("!!"), /^shop-[0-9a-f]{6}$/);
   });
+  await test("shop address is never rejected for its format: Dari, capitals, spaces and symbols are converted", () => {
+    const base = { sellerName: "مریم", shopName: "گل سرخ", city: "کابل" };
+    const cases: Record<string, string> = { "خیاطی گل‌ها": "khiati-glha", "My Shop!!": "my-shop", "AB": "ab", "###": "", "": "" };
+    for (const [typed, expected] of Object.entries(cases)) {
+      const r = v.onboardingSchema.safeParse({ ...base, slug: typed });
+      assert.equal(r.success, true, `"${typed}" must be accepted`);
+      assert.equal(r.data!.slug, expected);
+    }
+    assert.equal(v.categorySchema.safeParse({ nameFa: "لباس", slug: "لباس زنانه" }).success, true);
+  });
   await test("Solar Hijri conversion matches ICU's persian calendar for every day 2000–2060, and round-trips", async () => {
     const { toJalali, toGregorian, jalaliMonthBounds, jalaliMonthOf, shiftJalaliMonth } = await import("../src/lib/jalali");
     const fmt = new Intl.DateTimeFormat("en-u-ca-persian-nu-latn", { year: "numeric", month: "numeric", day: "numeric", timeZone: "UTC" });

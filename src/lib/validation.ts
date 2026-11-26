@@ -2,7 +2,7 @@ import { z } from "zod";
 import { fill, t } from "@/i18n";
 import { isEnabledCity } from "@/config/cities";
 import { allowedCountriesLabel, isCountryAllowed } from "@/config/phone";
-import { SLUG_RE, isReservedSlug } from "./slug";
+import { cleanSlug } from "./slug";
 import { isTrustedImageUrl } from "./storage";
 import { normalizeText, toFaDigits, toLatinDigits } from "./format";
 import { normalizePhone } from "./phone";
@@ -101,11 +101,11 @@ export const registerSchema = z
   })
   .refine((d) => d.password === d.confirm, { path: ["confirm"], message: t.v.passwordMismatch });
 
+/** Shop address: whatever the person types is converted, never rejected (the action fixes short/reserved ones). */
 export const slugField = z
   .string()
   .optional()
-  .transform((v) => (v ?? "").trim().toLowerCase())
-  .refine((v) => v === "" || (SLUG_RE.test(v) && !isReservedSlug(v)), t.v.slug);
+  .transform((v) => cleanSlug(v ?? ""));
 
 export const onboardingSchema = z.object({
   sellerName: text(2, 60, t.v.nameShort),
@@ -206,9 +206,9 @@ export const reportSchema = z.object({
 export const categorySchema = z.object({
   nameFa: text(2, 40, t.v.nameShort),
   slug: z
-    .string({ error: t.v.required })
-    .transform((v) => v.trim().toLowerCase())
-    .pipe(z.string().regex(/^[a-z0-9-]{2,30}$/, t.v.slug)),
+    .string()
+    .optional()
+    .transform((v) => cleanSlug(v ?? "").slice(0, 30)),
   icon: z.string().default("package"),
   sortOrder: optionalInt(0, 999, t.v.required),
 });

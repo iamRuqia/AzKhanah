@@ -8,7 +8,7 @@ import { db, schema } from "@/db";
 import { t } from "@/i18n";
 import { getCurrentUser, getMyShop, requireSeller } from "@/lib/auth";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
-import { slugify } from "@/lib/slug";
+import { isReservedSlug, slugify } from "@/lib/slug";
 import { deleteImage } from "@/lib/storage";
 import { formToObject, onboardingSchema, shopSettingsSchema } from "@/lib/validation";
 
@@ -26,11 +26,13 @@ export async function createShopAction(_prev: FormState, fd: FormData): Promise<
   if (!parsed.success) return zodFail(parsed.error, fd);
   const d = parsed.data;
 
-  let slug = d.slug;
-  if (slug) {
+  // The address is optional and never rejected for its format: it is converted, and short/reserved ones get a suffix.
+  const typed = d.slug.length >= 3 && !isReservedSlug(d.slug);
+  let slug = typed ? d.slug : d.slug ? `${d.slug.slice(0, 32)}-${randomBytes(2).toString("hex")}` : slugify(d.shopName);
+  if (isReservedSlug(slug)) slug = `${slug}-${randomBytes(2).toString("hex")}`;
+  if (typed) {
     if (await slugExists(slug)) return fail(t.v.slugTaken, fd, { slug: t.v.slugTaken });
   } else {
-    slug = slugify(d.shopName);
     while (await slugExists(slug)) slug = `${slug.slice(0, 32)}-${randomBytes(2).toString("hex")}`;
   }
 

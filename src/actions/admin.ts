@@ -8,6 +8,7 @@ import { destroyUserSessions, hashPassword, requireAdmin } from "@/lib/auth";
 import { makeTempPassword } from "@/lib/password";
 import { rateLimit } from "@/lib/rate-limit";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
+import { slugify } from "@/lib/slug";
 import { categorySchema, formToObject, isUuid } from "@/lib/validation";
 
 /**
@@ -58,9 +59,10 @@ export async function createCategoryAction(_prev: FormState, fd: FormData): Prom
   const parsed = categorySchema.safeParse(formToObject(fd));
   if (!parsed.success) return zodFail(parsed.error, fd);
   const d = parsed.data;
-  const dup = await db.select({ id: schema.categories.id }).from(schema.categories).where(eq(schema.categories.slug, d.slug)).limit(1);
+  const slug = d.slug.length >= 2 ? d.slug : slugify(d.nameFa);
+  const dup = await db.select({ id: schema.categories.id }).from(schema.categories).where(eq(schema.categories.slug, slug)).limit(1);
   if (dup.length) return fail(t.admin.categoryExists, fd, { slug: t.admin.categoryExists });
-  await db.insert(schema.categories).values({ slug: d.slug, nameFa: d.nameFa, icon: d.icon, sortOrder: d.sortOrder ?? 50 });
+  await db.insert(schema.categories).values({ slug, nameFa: d.nameFa, icon: d.icon, sortOrder: d.sortOrder ?? 50 });
   revalidatePath("/admin/categories");
   return { ok: true, message: t.common.created };
 }
