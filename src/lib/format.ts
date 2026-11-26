@@ -1,5 +1,7 @@
 /** Locale-aware formatting. Dari (Afghan Persian) uses Persian digits and the Afghan Solar Hijri calendar. */
 
+import { NATIONAL_RULES, defaultCountryCode } from "@/config/phone";
+
 const LOCALE = "fa-AF-u-nu-arabext";
 const nf = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
 const TZ = "Asia/Kabul";
@@ -88,23 +90,47 @@ export function normalizeText(input: string): string {
 }
 
 /**
- * Normalize an Afghan mobile number to E.164 (+93 7X XXX XXXX).
- * Accepts 0700123456, 700123456, +93700123456, 0093700123456, with Persian digits/spaces.
+ * Normalize a phone number to E.164 (+<country><national>). Does NOT apply the country policy — see
+ * `isCountryAllowed` in config/phone.ts for who may register / log in.
+ *
+ *  - With "+" or "00": international, any country (8–15 digits; countries listed in NATIONAL_RULES are checked strictly).
+ *  - Without: local format of DEFAULT_COUNTRY_CODE (0700123456, 700123456, or 93700123456 for the default country).
+ *  Persian/Arabic digits, spaces, dashes and brackets are accepted.
  */
 export function normalizePhone(input: string): string | null {
   let s = toLatinDigits(input).replace(/[\s\-().]/g, "");
-  if (s.startsWith("+")) s = s.slice(1);
-  if (s.startsWith("0093")) s = s.slice(4);
-  else if (s.startsWith("93") && s.length === 11) s = s.slice(2);
-  else if (s.startsWith("0")) s = s.slice(1);
-  return /^7\d{8}$/.test(s) ? `+93${s}` : null;
+  if (!/^\+?\d+$/.test(s)) return null;
+
+  const dc = defaultCountryCode();
+  const check = (cc: string, national: string): string | null => {
+    const rule = NATIONAL_RULES[cc];
+    if (rule ? !rule.test(national) : !/^[1-9]\d{6,13}$/.test(national) || cc.length + national.length > 15) return null;
+    return `+${cc}${national}`;
+  };
+
+  if (s.startsWith("+") || s.startsWith("00")) {
+    s = s.replace(/^(\+|00)/, "");
+    if (!/^[1-9]\d{7,14}$/.test(s)) return null;
+    // Calling codes are prefix-free: try the 1–3 digit prefixes that have a national rule first, then generic.
+    for (const len of [1, 2, 3]) {
+      const cc = s.slice(0, len);
+      if (NATIONAL_RULES[cc]) return check(cc, s.slice(len));
+    }
+    return `+${s}`;
+  }
+
+  if (s.startsWith(dc) && NATIONAL_RULES[dc]?.test(s.slice(dc.length))) return `+${dc}${s.slice(dc.length)}`;
+  return check(dc, s.replace(/^0/, ""));
 }
 
-/** +93700123456 → ۰۷۰۰ ۱۲۳ ۴۵۶ (display) */
+/** +93700123456 → ۰۷۰۰ ۱۲۳ ۴۵۶ (display); numbers of other countries are shown as +<digits> in Persian digits. */
 export function fmtPhone(e164: string | null | undefined): string {
   if (!e164) return "";
-  const local = "0" + e164.replace(/^\+93/, "");
-  return toFaDigits(`${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`);
+  if (e164.startsWith("+93")) {
+    const local = "0" + e164.slice(3);
+    return toFaDigits(`${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`);
+  }
+  return toFaDigits(e164);
 }
 
 /** ASCII digits → Persian digits (for strings that are not plain numbers). */

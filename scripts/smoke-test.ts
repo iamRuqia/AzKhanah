@@ -43,6 +43,45 @@ async function main() {
       assert.equal(normalizePhone(s), "+93700123456", s);
     for (const s of ["12345", "0600123456", "abc", "07001234567890"]) assert.equal(normalizePhone(s), null, s);
   });
+  await test("international numbers normalize; local format follows DEFAULT_COUNTRY_CODE", () => {
+    assert.equal(normalizePhone("+98 912 345 6789"), "+989123456789");
+    assert.equal(normalizePhone("00989123456789"), "+989123456789");
+    assert.equal(normalizePhone("+1 (415) 555-2671"), "+14155552671");
+    assert.equal(normalizePhone("+93600123456"), null, "Afghan numbers keep the strict mobile rule");
+    assert.equal(normalizePhone("+12"), null);
+  });
+  await test("ALLOWED_COUNTRY_CODES: empty = all countries; 93 = Afghanistan only; bad value fails closed", () => {
+    const prev = process.env.ALLOWED_COUNTRY_CODES;
+    const creds = (phone: string) => ({ phone, password: "secret-123" });
+    const reg = (phone: string) => ({ name: "تست", phone, password: "secret-123", confirm: "secret-123" });
+    try {
+      delete process.env.ALLOWED_COUNTRY_CODES;
+      for (const p of ["0700123456", "+989123456789", "+14155552671"]) {
+        assert.equal(v.loginSchema.safeParse(creds(p)).success, true, `login ${p}`);
+        assert.equal(v.registerSchema.safeParse(reg(p)).success, true, `register ${p}`);
+      }
+      process.env.ALLOWED_COUNTRY_CODES = "93";
+      assert.equal(v.registerSchema.safeParse(reg("0700123456")).success, true);
+      assert.equal(v.loginSchema.safeParse(creds("+93700123456")).success, true);
+      for (const p of ["+989123456789", "+14155552671"]) {
+        const r1 = v.registerSchema.safeParse(reg(p));
+        assert.equal(r1.success, false, `register ${p}`);
+        assert.match(r1.error!.issues[0].message, /۹۳/);
+        assert.equal(v.loginSchema.safeParse(creds(p)).success, false, `login ${p}`);
+      }
+      process.env.ALLOWED_COUNTRY_CODES = "+93, 98";
+      assert.equal(v.registerSchema.safeParse(reg("+989123456789")).success, true);
+      assert.equal(v.registerSchema.safeParse(reg("+14155552671")).success, false);
+      process.env.ALLOWED_COUNTRY_CODES = "AF";
+      assert.equal(v.registerSchema.safeParse(reg("0700123456")).success, false, "unreadable value must block, not open");
+      // checkout is NOT restricted by the policy
+      process.env.ALLOWED_COUNTRY_CODES = "93";
+      assert.equal(normalizePhone("+989123456789"), "+989123456789");
+    } finally {
+      if (prev === undefined) delete process.env.ALLOWED_COUNTRY_CODES;
+      else process.env.ALLOWED_COUNTRY_CODES = prev;
+    }
+  });
   await test("Persian digits become numbers in forms", () => {
     assert.equal(toLatinDigits("۲٬۵۰۰"), "2500");
     const p = v.productSchema.parse({ title: "پیراهن", price: "۲۵۰۰", stock: "۵", images: "[]" });

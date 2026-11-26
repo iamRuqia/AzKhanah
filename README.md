@@ -133,6 +133,8 @@ See [`.env.example`](./.env.example). Summary:
 | `PG_POOL_MAX` | recommended on Vercel | Pool size (1–3 on serverless) |
 | `STORAGE_DRIVER` | yes | `local` or `s3` |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_URL`, `S3_REGION` | when `s3` | R2 / S3 / MinIO bucket |
+| `ALLOWED_COUNTRY_CODES` | for release | Calling codes allowed to sign up / log in, e.g. `93`. **Empty = every country (testing).** Not applied to order checkout |
+| `DEFAULT_COUNTRY_CODE` | no | Country assumed for numbers typed without `+`/`00` (default `93`) |
 | `TRUSTED_PROXY_HOPS` | if behind more than one proxy | Proxies in front of the app (default 1); used for rate limiting |
 | `ADMIN_PHONE`, `ADMIN_PASSWORD` | at seed time | First admin account |
 | `NEXT_PUBLIC_SUPPORT_WHATSAPP`, `NEXT_PUBLIC_SUPPORT_EMAIL` | optional | Footer contact links |

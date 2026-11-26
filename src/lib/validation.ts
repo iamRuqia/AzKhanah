@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { t } from "@/i18n";
+import { fill, t } from "@/i18n";
 import { isEnabledCity } from "@/config/cities";
+import { allowedCountriesLabel, isCountryAllowed } from "@/config/phone";
 import { SLUG_RE, isReservedSlug } from "./slug";
 import { isTrustedImageUrl } from "./storage";
-import { normalizePhone, normalizeText, toLatinDigits } from "./format";
+import { normalizePhone, normalizeText, toFaDigits, toLatinDigits } from "./format";
 
 /* ───── Field building blocks ───── */
 const clean = (v: string) => normalizeText(v);
@@ -23,6 +24,11 @@ export const phone = z
   .string({ error: t.v.required })
   .refine((v) => normalizePhone(v) !== null, t.v.phone)
   .transform((v) => normalizePhone(v)!);
+
+/** Phone used to REGISTER or LOG IN: valid number AND from a country allowed by ALLOWED_COUNTRY_CODES (empty = all). */
+export const authPhone = phone.refine(isCountryAllowed, {
+  error: () => fill(t.v.phoneCountry, { codes: toFaDigits(allowedCountriesLabel()) }),
+});
 
 export const optionalPhone = z
   .string()
@@ -81,14 +87,14 @@ const imageList = (max: number) =>
 
 /* ───── Schemas ───── */
 export const loginSchema = z.object({
-  phone,
+  phone: authPhone,
   password: z.string({ error: t.v.required }).min(1, t.v.required).max(200),
 });
 
 export const registerSchema = z
   .object({
     name: text(2, 60, t.v.nameShort),
-    phone,
+    phone: authPhone,
     password: z.string({ error: t.v.required }).min(8, t.v.passwordShort).max(100, t.v.passwordLong),
     confirm: z.string({ error: t.v.required }),
   })
