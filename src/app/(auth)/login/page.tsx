@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { loginAction } from "@/actions/auth";
-import { ActionForm, Field, Input, PasswordInput, SubmitButton } from "@/components/form";
-import { allowedCountryCodes } from "@/config/phone";
+import { ActionForm, Field, PasswordInput, SubmitButton } from "@/components/form";
+import { PhoneField } from "@/components/phone-field";
+import { defaultCountry } from "@/config/phone";
 import { t } from "@/i18n";
 import { getCurrentUser, homeFor } from "@/lib/auth";
 
@@ -20,8 +21,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <p className="mt-1 mb-6 text-sm text-muted">{t.auth.loginSub}</p>
       <ActionForm action={loginAction}>
         {next && <input type="hidden" name="next" value={next} />}
-        <Field label={t.auth.phoneLabel} name="phone" hint={allowedCountryCodes() === null ? t.auth.phoneHintIntl : t.auth.phoneHint}>
-          <Input name="phone" type="tel" inputMode="tel" autoComplete="username" ltr placeholder="07XXXXXXXX" />
+        <Field label={t.auth.phoneLabel} name="phone">
+          <PhoneField defaultCountry={defaultCountry()} autoComplete="username" placeholder="07XXXXXXXX" />
         </Field>
         <Field label={t.auth.passwordLabel} name="password">
           <PasswordInput name="password" autoComplete="current-password" />

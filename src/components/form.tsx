@@ -9,7 +9,7 @@ import { t } from "@/i18n";
 import { Alert, Button } from "./ui";
 
 const FormCtx = createContext<FormState>({});
-const useFormCtx = () => useContext(FormCtx);
+export const useFormCtx = () => useContext(FormCtx);
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 

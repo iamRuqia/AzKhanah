@@ -1,23 +1,23 @@
 /**
- * Phone-number policy — the ONLY place the country restriction is configured.
+ * Phone-number policy.
  *
- *   ALLOWED_COUNTRY_CODES   Comma-separated calling codes allowed to REGISTER and LOG IN, e.g. "93" or "93,98".
- *                           Empty / unset = every country is allowed (testing mode).
- *   DEFAULT_COUNTRY_CODE    Country assumed for numbers typed without "+" / "00" (local format such as 0700123456).
- *                           Default "93".
+ *   DEFAULT_COUNTRY         ISO country (e.g. AF) assumed for numbers typed without "+" / "00"
+ *                           and pre-selected in the country picker. Default AF.
+ *   ALLOWED_COUNTRY_CODES   Calling codes allowed to REGISTER and LOG IN, e.g. "93". EMPTY (default) = no restriction.
+ *                           Leave empty while testing; it is only filled when the platform is released.
  *
- * Both are read from the environment on every call (no restart-time caching), so tests can change them.
- * Nothing else in the codebase may hard-code a country.
+ * Read from the environment on every call. Nothing else in the codebase may hard-code a country.
  */
 
 const digitsOnly = (s: string) => s.replace(/\D/g, "").replace(/^0+/, "");
 let warned = false;
 
-export function defaultCountryCode(): string {
-  return digitsOnly(process.env.DEFAULT_COUNTRY_CODE ?? "") || "93";
+export function defaultCountry(): string {
+  const c = (process.env.DEFAULT_COUNTRY ?? "").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(c) ? c : "AF";
 }
 
-/** null → every country allowed. Otherwise the list of allowed calling codes (possibly empty = nobody, see below). */
+/** null → every country allowed. Otherwise the list of allowed calling codes. */
 export function allowedCountryCodes(): string[] | null {
   const raw = (process.env.ALLOWED_COUNTRY_CODES ?? "").trim();
   if (!raw) return null;
@@ -47,11 +47,3 @@ export function allowedCountriesLabel(): string {
   const allowed = allowedCountryCodes();
   return allowed && allowed.length ? allowed.map((c) => `+${c}`).join("، ") : "";
 }
-
-/**
- * National-number rules for countries the platform knows well. Countries not listed here are accepted when the
- * number is a plausible international number (E.164: 8–15 digits). This is numbering knowledge, not access policy.
- */
-export const NATIONAL_RULES: Record<string, RegExp> = {
-  "93": /^7\d{8}$/, // Afghanistan mobile: 7X XXX XXXX
-};

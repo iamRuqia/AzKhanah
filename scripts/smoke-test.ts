@@ -28,7 +28,8 @@ async function main() {
   console.log(`Database: ${process.env.DATABASE_URL ? "PostgreSQL via postgres-js (wire protocol)" : "embedded PGlite"}`);
 
   const { hashPassword, verifyPassword } = await import("../src/lib/password");
-  const { normalizePhone, toLatinDigits, normalizeText, fmtMoney } = await import("../src/lib/format");
+  const { toLatinDigits, normalizeText, fmtMoney } = await import("../src/lib/format");
+  const { normalizePhone, fmtPhone } = await import("../src/lib/phone");
   const v = await import("../src/lib/validation");
   const { sniffImage } = await import("../src/lib/storage");
   const { slugify } = await import("../src/lib/slug");
@@ -43,11 +44,14 @@ async function main() {
       assert.equal(normalizePhone(s), "+93700123456", s);
     for (const s of ["12345", "0600123456", "abc", "07001234567890"]) assert.equal(normalizePhone(s), null, s);
   });
-  await test("international numbers normalize; local format follows DEFAULT_COUNTRY_CODE", () => {
+  await test("any valid number in the world is accepted; local format follows DEFAULT_COUNTRY", () => {
     assert.equal(normalizePhone("+98 912 345 6789"), "+989123456789");
     assert.equal(normalizePhone("00989123456789"), "+989123456789");
     assert.equal(normalizePhone("+1 (415) 555-2671"), "+14155552671");
-    assert.equal(normalizePhone("+93600123456"), null, "Afghan numbers keep the strict mobile rule");
+    assert.equal(normalizePhone("+93600123456"), null, "invalid prefix for its country");
+    for (const [s, e] of [["+44 7911 123456", "+447911123456"], ["+91 98765 43210", "+919876543210"], ["+49 1512 3456789", "+4915123456789"], ["+971 50 123 4567", "+971501234567"], ["+81 90 1234 5678", "+819012345678"]]) assert.equal(normalizePhone(s), e, s);
+    assert.equal(fmtPhone("+93700123456").replace(/\s/g, ""), "۰۷۰۰۱۲۳۴۵۶");
+    assert.equal(fmtPhone("+989123456789").startsWith("+۹۸"), true);
     assert.equal(normalizePhone("+12"), null);
   });
   await test("ALLOWED_COUNTRY_CODES: empty = all countries; 93 = Afghanistan only; bad value fails closed", () => {

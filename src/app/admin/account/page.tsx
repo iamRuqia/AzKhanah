@@ -3,7 +3,7 @@ import { ActionForm, Field, PasswordInput, SubmitButton } from "@/components/for
 import { Card } from "@/components/ui";
 import { t } from "@/i18n";
 import { requireAdmin } from "@/lib/auth";
-import { fmtPhone } from "@/lib/format";
+import { fmtPhone } from "@/lib/phone";
 
 /** The admin's own account: change password (the first admin password is generated at seed time and must be replaced). */
 export default async function AdminAccountPage() {

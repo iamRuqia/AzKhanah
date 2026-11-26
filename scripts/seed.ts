@@ -4,7 +4,7 @@ import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { db, schema } from "../src/db";
 import { hashPassword } from "../src/lib/password";
-import { normalizePhone } from "../src/lib/format";
+import { normalizePhone } from "../src/lib/phone";
 import { newOrderCode } from "../src/lib/ids";
 
 const withDemo = process.argv.includes("--demo");

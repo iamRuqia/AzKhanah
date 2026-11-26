@@ -7,7 +7,8 @@ import { Card, StatCard } from "@/components/ui";
 import { getCustomerForSeller } from "@/data/seller";
 import { fill, t } from "@/i18n";
 import { requireSeller } from "@/lib/auth";
-import { fmtDate, fmtDateTime, fmtMoney, fmtNum, fmtPhone, whatsappUrl } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtMoney, fmtNum, whatsappUrl } from "@/lib/format";
+import { fmtPhone } from "@/lib/phone";
 import { isUuid } from "@/lib/validation";
 
 export const metadata: Metadata = { title: t.customers.title };

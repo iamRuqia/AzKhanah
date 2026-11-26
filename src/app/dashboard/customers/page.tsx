@@ -5,7 +5,8 @@ import { Button, Card, EmptyState, PageHeader } from "@/components/ui";
 import { listCustomers } from "@/data/seller";
 import { t } from "@/i18n";
 import { requireSeller } from "@/lib/auth";
-import { fmtMoney, fmtNum, fmtPhone, fmtRelative } from "@/lib/format";
+import { fmtMoney, fmtNum, fmtRelative } from "@/lib/format";
+import { fmtPhone } from "@/lib/phone";
 
 export const metadata: Metadata = { title: t.customers.title };
 

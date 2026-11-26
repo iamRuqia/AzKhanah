@@ -118,6 +118,12 @@ export const fa = {
     notFound: "پیدا نشد",
   },
 
+  phone: {
+    pickCountry: "انتخاب کشور",
+    searchCountry: "جستجوی کشور یا کد…",
+    noCountry: "کشوری پیدا نشد",
+  },
+
   auth: {
     loginTitle: "ورود به حساب",
     loginSub: "با شمارهٔ موبایل و رمز عبور وارد شوید",
@@ -125,7 +131,6 @@ export const fa = {
     registerSub: "در چند دقیقه فروشگاه آنلاین خود را راه‌اندازی کنید",
     phoneLabel: "شمارهٔ موبایل",
     phoneHint: "مثال: ۰۷۰۰۱۲۳۴۵۶",
-    phoneHintIntl: "مثال: ۰۷۰۰۱۲۳۴۵۶ — شمارهٔ کشور دیگر را با + و کد کشور بنویسید، مثلاً +۹۸۹۱۲۳۴۵۶۷۸۹",
     passwordLabel: "رمز عبور",
     passwordHint: "حداقل ۸ حرف",
     confirmLabel: "تکرار رمز عبور",

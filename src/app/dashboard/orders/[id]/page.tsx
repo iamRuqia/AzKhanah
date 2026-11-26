@@ -10,7 +10,8 @@ import { getOrderForSeller } from "@/data/seller";
 import type { OrderStatus } from "@/db/schema";
 import { fill, t } from "@/i18n";
 import { requireSeller } from "@/lib/auth";
-import { fmtDateTime, fmtMoney, fmtNum, fmtPhone, whatsappUrl } from "@/lib/format";
+import { fmtDateTime, fmtMoney, fmtNum, whatsappUrl } from "@/lib/format";
+import { fmtPhone } from "@/lib/phone";
 import { isUuid } from "@/lib/validation";
 
 export const metadata: Metadata = { title: t.orders.detail };

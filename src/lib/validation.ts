@@ -4,7 +4,8 @@ import { isEnabledCity } from "@/config/cities";
 import { allowedCountriesLabel, isCountryAllowed } from "@/config/phone";
 import { SLUG_RE, isReservedSlug } from "./slug";
 import { isTrustedImageUrl } from "./storage";
-import { normalizePhone, normalizeText, toFaDigits, toLatinDigits } from "./format";
+import { normalizeText, toFaDigits, toLatinDigits } from "./format";
+import { normalizePhone } from "./phone";
 
 /* ───── Field building blocks ───── */
 const clean = (v: string) => normalizeText(v);

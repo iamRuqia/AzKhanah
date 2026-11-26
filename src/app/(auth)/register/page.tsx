@@ -3,7 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { registerAction } from "@/actions/auth";
 import { ActionForm, Field, Input, PasswordInput, SubmitButton } from "@/components/form";
-import { allowedCountryCodes } from "@/config/phone";
+import { PhoneField } from "@/components/phone-field";
+import { defaultCountry } from "@/config/phone";
 import { t } from "@/i18n";
 import { getCurrentUser, homeFor } from "@/lib/auth";
 
@@ -21,8 +22,8 @@ export default async function RegisterPage() {
         <Field label={t.auth.fullName} name="name">
           <Input name="name" autoComplete="name" />
         </Field>
-        <Field label={t.auth.phoneLabel} name="phone" hint={allowedCountryCodes() === null ? t.auth.phoneHintIntl : t.auth.phoneHint}>
-          <Input name="phone" type="tel" inputMode="tel" autoComplete="username" ltr placeholder="07XXXXXXXX" />
+        <Field label={t.auth.phoneLabel} name="phone">
+          <PhoneField defaultCountry={defaultCountry()} autoComplete="username" placeholder="07XXXXXXXX" />
         </Field>
         <Field label={t.auth.passwordLabel} name="password" hint={t.auth.passwordHint}>
           <PasswordInput name="password" autoComplete="new-password" />

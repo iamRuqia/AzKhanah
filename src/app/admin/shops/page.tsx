@@ -6,7 +6,8 @@ import { Badge, Button, Card, EmptyState } from "@/components/ui";
 import { listShopsAdmin } from "@/data/admin";
 import { t } from "@/i18n";
 import { requireAdmin } from "@/lib/auth";
-import { fmtDate, fmtNum, fmtPhone } from "@/lib/format";
+import { fmtDate, fmtNum } from "@/lib/format";
+import { fmtPhone } from "@/lib/phone";
 
 export default async function AdminShops() {
   await requireAdmin();
