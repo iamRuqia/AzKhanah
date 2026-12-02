@@ -233,4 +233,4 @@ What has been verified, and what has not:
 - ✘ **Not run on a real PostgreSQL server.** The full test suite and the app have only run on PGlite (real Postgres compiled to WASM, same SQL). Run `TEST_DATABASE_URL=postgres://… npm test` against an **empty scratch** Postgres database (the tests create their own tables and data) before launch.
 - ✘ **S3/R2 uploads are implemented but untested** against a real bucket (no credentials were available).
 - ✘ No automated browser/E2E suite, no load testing, and no testing on real low-end Android devices or Afghan mobile networks.
-- ✘ Unknown shop/product/order URLs return HTTP 200 with the not-found page (the loading skeleton streams first). Harmless for users; if SEO matters, remove `(public)/loading.tsx`.
+- ✔ Unknown shop/product/order URLs return HTTP 404 in a production build (there is no public `loading.tsx` that would stream a 200 skeleton first).
