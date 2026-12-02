@@ -16,9 +16,16 @@ import { isUuid } from "@/lib/validation";
 
 export const metadata: Metadata = { title: t.orders.detail };
 
-export default async function SellerOrderPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SellerOrderPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ err?: string }>;
+}) {
   const { shop } = await requireSeller();
   const { id } = await params;
+  const { err } = await searchParams;
   if (!isUuid(id)) notFound();
   const data = await getOrderForSeller(shop.id, id); // scoped to this seller's shop
   if (!data) notFound();
@@ -40,6 +47,8 @@ export default async function SellerOrderPage({ params }: { params: Promise<{ id
         <ArrowRight className="size-4" />
         {t.nav.orders}
       </Link>
+
+      {err === "transition" && <Alert tone="red">{O.invalidTransition}</Alert>}
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

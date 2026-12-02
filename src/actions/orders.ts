@@ -34,9 +34,11 @@ const SELLER_STATUSES: OrderStatus[] = ["accepted", "rejected", "processing", "c
 /** Seller moves an order along the workflow. Bound as: updateOrderStatusAction.bind(null, id, "accepted"). */
 export async function updateOrderStatusAction(orderId: string, to: OrderStatus, fd?: FormData): Promise<void> {
   const { shop } = await requireSeller();
-  if (!isUuid(orderId) || !SELLER_STATUSES.includes(to)) return;
+  if (!isUuid(orderId) || !SELLER_STATUSES.includes(to)) {
+    redirect("/dashboard/orders?err=invalid");
+  }
   const reason = to === "rejected" && fd ? optionalText(200).safeParse(fd.get("reason")?.toString() ?? "") : null;
-  await transitionOrder({
+  const res = await transitionOrder({
     orderId,
     to,
     actor: "seller",
@@ -44,6 +46,8 @@ export async function updateOrderStatusAction(orderId: string, to: OrderStatus, 
     reason: reason?.success ? reason.data : null,
   });
   revalidatePath("/dashboard", "layout");
+  revalidatePath(`/dashboard/orders/${orderId}`);
+  if (!res.ok) redirect(`/dashboard/orders/${orderId}?err=transition`);
 }
 
 /** Customer cancels a still-pending order, identified by its secret tracking code. */

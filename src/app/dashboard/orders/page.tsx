@@ -3,7 +3,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { ChevronLeft, ClipboardList } from "lucide-react";
 import { StatusBadge } from "@/components/order-ui";
-import { Card, EmptyState, PageHeader } from "@/components/ui";
+import { Alert, Card, EmptyState, PageHeader } from "@/components/ui";
 import { getOrderCounts, listOrders } from "@/data/seller";
 import type { OrderStatus } from "@/db/schema";
 import { t } from "@/i18n";
@@ -14,9 +14,9 @@ export const metadata: Metadata = { title: t.orders.title };
 
 const STATUSES: OrderStatus[] = ["pending", "accepted", "processing", "completed", "rejected", "cancelled"];
 
-export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; err?: string }> }) {
   const { shop } = await requireSeller();
-  const { status: raw } = await searchParams;
+  const { status: raw, err } = await searchParams;
   const status = STATUSES.includes(raw as OrderStatus) ? (raw as OrderStatus) : undefined;
   const [orders, counts] = await Promise.all([listOrders(shop.id, status), getOrderCounts(shop.id)]);
   const total = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
@@ -24,6 +24,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <PageHeader title={t.orders.title} sub={`${fmtNum(total)} ${t.orders.title}`} />
+
+      {err === "invalid" && <Alert tone="red" className="mb-5">{t.orders.invalidTransition}</Alert>}
 
       <div className="scroll-x -mx-4 mb-5 flex gap-2 px-4" role="tablist">
         {[{ key: undefined, label: t.common.all, n: total }, ...STATUSES.map((s) => ({ key: s, label: t.status[s], n: counts[s] ?? 0 }))].map((tab) => {
