@@ -34,6 +34,7 @@ async function main() {
   const { sniffImage } = await import("../src/lib/storage");
   const { slugify } = await import("../src/lib/slug");
   const { placeOrders, transitionOrder, getOrderByCode } = await import("../src/lib/orders-service");
+  const { saveProductEdit } = await import("../src/lib/product-edit");
   const seller = await import("../src/data/seller");
   const catalog = await import("../src/data/catalog");
 
@@ -91,6 +92,10 @@ async function main() {
     const p = v.productSchema.parse({ title: "پیراهن", price: "۲۵۰۰", stock: "۵", images: "[]" });
     assert.equal(p.price, 2500);
     assert.equal(p.stock, 5);
+    assert.equal(p.stockBasis, null, "creating a product does not need a stock snapshot");
+    const edited = v.productSchema.parse({ title: "پیراهن", price: "۲۵۰۰", stock: "۴", stockBasis: "۳", images: "[]" });
+    assert.equal(edited.stock, 4);
+    assert.equal(edited.stockBasis, 3);
   });
   await test("product validation returns Dari messages", () => {
     const r = v.productSchema.safeParse({ title: "x", price: "abc", stock: "-1" });
@@ -251,6 +256,64 @@ async function main() {
     ]);
     assert.equal(results.filter((r) => r.ok).length, 1);
     assert.equal((await stock(pA2.id)).stock, 0);
+  });
+  await test("editing a product does not put reserved stock back, and a stale stock change is rejected", async () => {
+    const p = await prod(A.s.id, "stock-edit", 800, 5);
+    const placed = await placeOrders(checkout([{ productId: p.id, quantity: 2 }], { phone: "0790000099" }));
+    assert.equal(placed.ok, true);
+    assert.equal((await stock(p.id)).stock, 3);
+
+    const edit = (over: { title?: string; stock: number; stockBasis: number }) =>
+      saveProductEdit({
+        shopId: A.s.id,
+        productId: p.id,
+        data: {
+          categoryId: cat.id,
+          title: over.title ?? "stock-edit",
+          description: null,
+          price: 800,
+          costPrice: null,
+          stock: over.stock,
+          stockBasis: over.stockBasis,
+          available: true,
+          images: [],
+        },
+      });
+
+    const renamed = await edit({ title: "stock-edit-renamed", stock: 5, stockBasis: 5 });
+    assert.equal(renamed.ok, true);
+    assert.equal((await stock(p.id)).stock, 3, "untouched stock field keeps the reservation");
+    assert.equal((await stock(p.id)).title, "stock-edit-renamed");
+
+    const stale = await edit({ title: "should-not-stick", stock: 9, stockBasis: 5 });
+    assert.equal(stale.ok, false);
+    if (!stale.ok) assert.equal(stale.error, "stock_conflict");
+    assert.equal((await stock(p.id)).stock, 3);
+    assert.equal((await stock(p.id)).title, "stock-edit-renamed", "rejected save rolls back the title");
+
+    const fresh = await edit({ title: "stock-edit-renamed", stock: 4, stockBasis: 3 });
+    assert.equal(fresh.ok, true);
+    assert.equal((await stock(p.id)).stock, 4, "a save that saw the current stock may set a new number");
+
+    const intruder = await saveProductEdit({
+      shopId: B.s.id,
+      productId: p.id,
+      data: {
+        categoryId: cat.id,
+        title: "stolen",
+        description: null,
+        price: 1,
+        costPrice: null,
+        stock: 0,
+        stockBasis: 4,
+        available: false,
+        images: [],
+      },
+    });
+    assert.equal(intruder.ok, false);
+    if (!intruder.ok) assert.equal(intruder.error, "not_found");
+    assert.equal((await stock(p.id)).stock, 4);
+    assert.equal((await stock(p.id)).title, "stock-edit-renamed");
   });
   await test("unavailable, hidden-by-admin and suspended-shop products cannot be ordered", async () => {
     const p = await prod(A.s.id, "hidden", 100, 5);

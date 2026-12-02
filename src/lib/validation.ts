@@ -140,6 +140,8 @@ export const productSchema = z.object({
   price: intField(1, 100_000_000, t.v.price, t.v.priceMax),
   costPrice: optionalInt(0, 100_000_000, t.v.price),
   stock: intField(0, 100000, t.v.stock),
+  /** Stock shown on the edit form. Absent on create. See saveProductEdit. */
+  stockBasis: optionalInt(0, 100000, t.v.stock),
   categoryId: z
     .string()
     .optional()

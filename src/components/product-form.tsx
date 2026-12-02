@@ -26,6 +26,7 @@ export function ProductForm({ action, categories, initial }: Props) {
   const P = t.products;
   return (
     <ActionForm action={action} className="space-y-6">
+      {initial && <input type="hidden" name="stockBasis" defaultValue={initial.stock} />}
       <Card className="space-y-5 p-5 sm:p-6">
         <ImageUploader name="images" label={P.photos} initial={initial?.images} multiple max={6} shape="square" maxDim={1280} hint={P.photosHint} />
       </Card>

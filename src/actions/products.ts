@@ -7,6 +7,7 @@ import { db, schema } from "@/db";
 import { t } from "@/i18n";
 import { requireSeller } from "@/lib/auth";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
+import { saveProductEdit } from "@/lib/product-edit";
 import { deleteImage } from "@/lib/storage";
 import { formToObject, isUuid, productSchema } from "@/lib/validation";
 
@@ -55,36 +56,22 @@ export async function updateProductAction(id: string, _prev: FormState, fd: Form
   const d = parsed.data;
   if (!(await validCategory(d.categoryId))) return fail(t.v.required, fd, { categoryId: t.v.required });
 
-  const removed: string[] = [];
-  const ok = await db.transaction(async (tx) => {
-    // Ownership check is part of the WHERE clause: a seller can only ever update their own products.
-    const upd = await tx
-      .update(products)
-      .set({
-        categoryId: d.categoryId,
-        title: d.title,
-        description: d.description,
-        price: d.price,
-        costPrice: d.costPrice,
-        stock: d.stock,
-        available: d.available,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(products.id, id), eq(products.shopId, shop.id)))
-      .returning({ id: products.id });
-    if (!upd.length) return false;
+  // The edit form must send the stock it displayed. Without that snapshot we cannot
+  // tell "leave stock alone" from "set a new number", and a blind write oversells.
+  if (d.stockBasis === null) return fail(t.products.stockStale, fd, { stock: t.products.stockStale });
 
-    const old = await tx.select({ url: productImages.url }).from(productImages).where(eq(productImages.productId, id));
-    removed.push(...old.map((o) => o.url).filter((u) => !d.images.includes(u)));
-    await tx.delete(productImages).where(eq(productImages.productId, id));
-    if (d.images.length) {
-      await tx.insert(productImages).values(d.images.map((url, position) => ({ productId: id, url, position })));
-    }
-    return true;
+  const saved = await saveProductEdit({
+    shopId: shop.id,
+    productId: id,
+    data: { ...d, stockBasis: d.stockBasis },
   });
-  if (!ok) return fail(t.v.notFound);
+  if (!saved.ok) {
+    return saved.error === "stock_conflict"
+      ? fail(t.products.stockStale, fd, { stock: t.products.stockStale })
+      : fail(t.v.notFound);
+  }
 
-  removed.forEach((u) => void deleteImage(u));
+  saved.removedImages.forEach((u) => void deleteImage(u));
   revalidatePath("/dashboard/products");
   revalidatePath(`/product/${id}`);
   redirect("/dashboard/products?saved=1");
