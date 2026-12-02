@@ -216,7 +216,7 @@ Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). C
 
 `npm test` runs 45 tests against a throwaway database: input normalization (Persian digits, phone formats),
 upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
-product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers.
+product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored.
 
 What has been verified, and what has not:
 

@@ -103,11 +103,30 @@ async function main() {
     const msgs = r.error!.issues.map((i) => i.message).join("|");
     assert.match(msgs, /قیمت/);
   });
-  await test("only our own image URLs are accepted (no javascript:, no hotlinks)", () => {
-    const ok = "/uploads/123e4567-e89b-12d3-a456-426614174000.webp";
+  await test("only our own image URLs are accepted (no javascript:, no hotlinks, no other bucket files)", () => {
+    const id = "123e4567-e89b-12d3-a456-426614174000";
+    const ok = `/uploads/${id}.webp`;
     assert.equal(v.imageUrl.safeParse(ok).success, true);
     for (const bad of ["javascript:alert(1)", "https://evil.example/x.png", "data:image/png;base64,AAAA", "/uploads/../../etc/passwd", "//evil.example/a.png"])
       assert.equal(v.imageUrl.safeParse(bad).success, false, bad);
+    const prev = process.env.S3_PUBLIC_URL;
+    process.env.S3_PUBLIC_URL = "https://cdn.example.com/bucket/";
+    try {
+      assert.equal(v.imageUrl.safeParse(`https://cdn.example.com/bucket/${id}.webp`).success, true);
+      for (const bad of [
+        `https://cdn.example.com/bucket/evil.html`,
+        `https://cdn.example.com/bucket/not-ours.png`,
+        `https://cdn.example.com/bucket/folder/${id}.webp`,
+        `https://cdn.example.com/bucket/${id}.webp?x=1`,
+        `https://cdn.example.com/bucket/${id}.svg`,
+        `https://cdn.example.com/bucket-other/${id}.webp`,
+        `https://cdn.example.com/bucket/${id}.webp/extra`,
+      ])
+        assert.equal(v.imageUrl.safeParse(bad).success, false, bad);
+    } finally {
+      if (prev === undefined) delete process.env.S3_PUBLIC_URL;
+      else process.env.S3_PUBLIC_URL = prev;
+    }
   });
   await test("uploads are validated by magic bytes, not filename", () => {
     assert.equal(sniffImage(Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"))?.ext, "png");

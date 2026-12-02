@@ -69,12 +69,13 @@ export async function deleteImage(url: string): Promise<void> {
   try {
     if (useS3()) {
       const { c, client } = await s3Client();
-      if (!url.startsWith(c.publicUrl + "/")) return;
-      await client.fetch(`${c.endpoint}/${c.bucket}/${url.slice(c.publicUrl.length + 1)}`, { method: "DELETE" });
+      const name = s3ObjectName(url, c.publicUrl);
+      if (!name) return;
+      await client.fetch(`${c.endpoint}/${c.bucket}/${name}`, { method: "DELETE" });
       return;
     }
-    const m = /^\/uploads\/([a-f0-9-]{36}\.(?:jpg|png|webp))$/.exec(url);
-    if (m) await unlink(path.join(UPLOAD_DIR, m[1]));
+    const name = localUploadName(url);
+    if (name) await unlink(path.join(UPLOAD_DIR, name));
   } catch {
     /* orphaned files are harmless */
   }
@@ -89,10 +90,27 @@ export async function readLocalUpload(name: string): Promise<Buffer | null> {
   }
 }
 
-/** Only URLs we produced ourselves may be stored in the database (blocks javascript:, data:, hotlinks). */
+/** Filename `saveImage` writes: one uuid and a sniffed image extension, nothing else. */
+const STORED_NAME = /^[a-f0-9-]{36}\.(?:jpg|png|webp)$/;
+
+function localUploadName(url: string): string | null {
+  if (!url.startsWith("/uploads/")) return null;
+  const name = url.slice("/uploads/".length);
+  return STORED_NAME.test(name) ? name : null;
+}
+
+/** Object key under our public bucket URL, or null when the URL is any other path. */
+function s3ObjectName(url: string, publicUrl: string): string | null {
+  const prefix = `${publicUrl.replace(/\/$/, "")}/`;
+  if (!url.startsWith(prefix)) return null;
+  const name = url.slice(prefix.length);
+  return STORED_NAME.test(name) ? name : null;
+}
+
+/** Only URLs we produced ourselves may be stored in the database (blocks javascript:, data:, hotlinks, and other files in the bucket). */
 export function isTrustedImageUrl(url: string): boolean {
-  if (/^\/uploads\/[a-f0-9-]{36}\.(?:jpg|png|webp)$/.test(url)) return true;
+  if (localUploadName(url)) return true;
   if (/^\/demo\/[a-z0-9-]+\.svg$/.test(url)) return true;
-  const pub = process.env.S3_PUBLIC_URL?.replace(/\/$/, "");
-  return !!pub && url.startsWith(pub + "/") && !/[\s"'<>]/.test(url);
+  const pub = process.env.S3_PUBLIC_URL;
+  return !!pub && s3ObjectName(url, pub) !== null;
 }
