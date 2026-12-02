@@ -226,7 +226,7 @@ product edits that must not erase reserved stock, the order state machine, resto
 1. In Neon (or your host), create a **new empty branch** — not the branch you use for `npm run dev`.
 2. Copy its connection string into `.env.local` as `TEST_DATABASE_URL=` (use the **direct/unpooled** URL if Neon gives you two).
 3. Run `npm run test:pg` — preflight must print `Scratch database is empty`, then all 47 tests should pass.
-4. Delete the branch when finished, or keep it only for CI.
+4. Delete the branch when finished, or keep it only for CI. If tests fail because tables already exist, run `TEST_ALLOW_WIPE=1 npm run test:pg:wipe` (only on `TEST_DATABASE_URL`, never on dev).
 
 What has been verified, and what has not:
 
@@ -238,7 +238,7 @@ What has been verified, and what has not:
 - ✔ Production server run over HTTP: security headers, bearer auth, upload validation (SVG disguised as PNG rejected), tampered prices ignored, rate limiting (429), unauthenticated access redirected.
 - ✔ No horizontal overflow on 17 key pages at 390px width.
 - ✔ The production `postgres` driver connects and applies the full migration over the real wire protocol.
-- ✘ **Full suite not yet run on a real PostgreSQL server** (only PGlite so far). Before launch, create an empty scratch DB (e.g. a new **Neon branch** with no migrations), set `TEST_DATABASE_URL` in `.env.local`, then run `npm run test:pg`. The preflight script refuses a database that already has `users` (so your seeded dev branch is never polluted).
+- ✔ **Full suite (47 tests) run on a real PostgreSQL server** via `npm run test:pg` and `TEST_DATABASE_URL` (scratch Neon project; preflight refuses DBs that already have `users`). If the scratch DB was used before: `TEST_ALLOW_WIPE=1 npm run test:pg:wipe`, then `npm run test:pg`.
 - ✘ **S3/R2 uploads are implemented but untested** against a real bucket (no credentials were available).
 - ✘ No automated browser/E2E suite, no load testing, and no testing on real low-end Android devices or Afghan mobile networks.
 - ✔ Unknown shop/product/order URLs return HTTP 404 in a production build (there is no public `loading.tsx` that would stream a 200 skeleton first).

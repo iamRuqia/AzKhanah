@@ -2,20 +2,11 @@
  * Run before TEST_DATABASE_URL=… npm test.
  * Refuses a database that already has app tables (protects dev/prod from test pollution).
  */
-import { existsSync } from "node:fs";
 import postgres from "postgres";
-
-for (const f of [".env.local", ".env"]) {
-  if (existsSync(f)) {
-    try {
-      process.loadEnvFile(f);
-    } catch {
-      /* ignore */
-    }
-  }
-}
+import { applyTestDatabaseUrlFromFile } from "./env-local";
 
 async function main() {
+  applyTestDatabaseUrlFromFile();
   const url = process.env.TEST_DATABASE_URL?.trim();
   if (!url) {
     console.error("✘ Set TEST_DATABASE_URL to an empty scratch Postgres database (Neon branch, local DB, etc.).");

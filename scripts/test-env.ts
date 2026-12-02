@@ -2,7 +2,9 @@
 //  - default: a temp embedded Postgres (PGlite)
 //  - TEST_DATABASE_URL set: that Postgres server (used by `npm run test:pg` to exercise the production driver)
 import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { applyTestDatabaseUrlFromFile } from "./env-local";
 
 for (const f of [".env.local", ".env"]) {
   if (existsSync(f)) {
@@ -13,7 +15,8 @@ for (const f of [".env.local", ".env"]) {
     }
   }
 }
-import { tmpdir } from "node:os";
+applyTestDatabaseUrlFromFile();
+
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 } else {
