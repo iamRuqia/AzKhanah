@@ -2,7 +2,18 @@
  * Run before TEST_DATABASE_URL=… npm test.
  * Refuses a database that already has app tables (protects dev/prod from test pollution).
  */
+import { existsSync } from "node:fs";
 import postgres from "postgres";
+
+for (const f of [".env.local", ".env"]) {
+  if (existsSync(f)) {
+    try {
+      process.loadEnvFile(f);
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 async function main() {
   const url = process.env.TEST_DATABASE_URL?.trim();
