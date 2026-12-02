@@ -576,6 +576,22 @@ async function main() {
     assert.ok((await catalog.listProducts({})).items.every((i) => i.shopId !== A.s.id));
     await db.update(schema.shops).set({ status: "active" }).where(eq(schema.shops.id, A.s.id));
   });
+  await test("product views ignore crawlers and count one person only once", async () => {
+    const { isBotUserAgent, recordProductView } = await import("../src/lib/product-views");
+    const browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36";
+    assert.equal(isBotUserAgent("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"), true);
+    assert.equal(isBotUserAgent(browser), false);
+    assert.equal(isBotUserAgent(""), true);
+    const p = await prod(A.s.id, "view-me", 100, 3);
+    assert.equal(await recordProductView(p.id, "Googlebot/2.1", "203.0.113.5"), false);
+    assert.equal((await stock(p.id)).viewCount, 0);
+    assert.equal(await recordProductView(p.id, browser, "203.0.113.8"), true);
+    assert.equal((await stock(p.id)).viewCount, 1);
+    assert.equal(await recordProductView(p.id, browser, "203.0.113.8"), false);
+    assert.equal((await stock(p.id)).viewCount, 1, "same visitor does not inflate popular");
+    assert.equal(await recordProductView(p.id, browser, "203.0.113.9"), true);
+    assert.equal((await stock(p.id)).viewCount, 2);
+  });
   await test("deleting a product keeps order history intact", async () => {
     const p = await prod(B.s.id, "to-delete", 100, 5);
     const r = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000020" }));

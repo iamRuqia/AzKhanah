@@ -5,9 +5,10 @@ import { Banknote, Check, MapPin, MessageCircle, Truck } from "lucide-react";
 import { Photo } from "@/components/media";
 import { ProductGrid } from "@/components/product-card";
 import { BuyBox, Gallery, ReportForm } from "@/components/product-detail-client";
+import { ProductViewBeacon } from "@/components/product-view";
 import { ShareButtons } from "@/components/share";
 import { Alert, Badge, btn } from "@/components/ui";
-import { bumpProductView, getProductDetail, getRelatedProducts } from "@/data/catalog";
+import { getProductDetail, getRelatedProducts } from "@/data/catalog";
 import { fill, t } from "@/i18n";
 import { fmtMoney, fmtNum, siteUrl, whatsappUrl } from "@/lib/format";
 import { isUuid } from "@/lib/validation";
@@ -34,7 +35,6 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
   const p = await getProductDetail(id);
   if (!p) notFound();
 
-  void bumpProductView(id).catch(() => {});
   const related = await getRelatedProducts(p.id, p.categoryId, p.shopId, 4);
   const M = t.market;
   const url = `${siteUrl()}/product/${p.id}`;
@@ -57,6 +57,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:py-10">
+      <ProductViewBeacon id={p.id} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
 
       <nav className="mb-5 flex flex-wrap items-center gap-2 text-sm text-muted" aria-label="breadcrumb">

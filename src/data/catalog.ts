@@ -191,8 +191,21 @@ export async function getRelatedProducts(productId: string, categoryId: string |
   return [...sameCategory, ...fill];
 }
 
-export async function bumpProductView(id: string) {
-  await db.update(products).set({ viewCount: sql`${products.viewCount} + 1` }).where(eq(products.id, id));
+/** Counts a view only for a listing a customer can actually open. */
+export async function bumpProductView(id: string): Promise<boolean> {
+  const upd = await db
+    .update(products)
+    .set({ viewCount: sql`${products.viewCount} + 1` })
+    .where(
+      and(
+        eq(products.id, id),
+        eq(products.status, "active"),
+        eq(products.available, true),
+        sql`exists (select 1 from ${shops} where ${shops.id} = ${products.shopId} and ${shops.status} = 'active')`,
+      ),
+    )
+    .returning({ id: products.id });
+  return upd.length > 0;
 }
 
 /* ───── Shops ───── */
