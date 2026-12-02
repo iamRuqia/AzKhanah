@@ -36,7 +36,8 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 | `npm run dev`          | Applies pending migrations, then starts Next.js |
 | `npm run build` / `start` | Production build / server |
 | `npm run typecheck`    | TypeScript check |
-| `npm test`             | 47 automated tests (isolated temporary database) |
+| `npm test`             | 47 automated tests (isolated temporary database, PGlite) |
+| `npm run test:pg`      | Same 47 tests through the real `postgres` driver — requires an **empty** `TEST_DATABASE_URL` (see below) |
 | `npm run db:generate`  | Generate a new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate`   | Apply migrations to the configured database |
 | `npm run db:seed`      | Categories + admin (idempotent). `db:seed:demo` adds demo data |
@@ -220,6 +221,13 @@ Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). S
 upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
 product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored, creating and editing a product on the seller's own shop, rate limits stored in the database.
 
+### Launch check: real PostgreSQL (`test:pg`)
+
+1. In Neon (or your host), create a **new empty branch** — not the branch you use for `npm run dev`.
+2. Copy its connection string into `.env.local` as `TEST_DATABASE_URL=` (use the **direct/unpooled** URL if Neon gives you two).
+3. Run `npm run test:pg` — preflight must print `Scratch database is empty`, then all 47 tests should pass.
+4. Delete the branch when finished, or keep it only for CI.
+
 What has been verified, and what has not:
 
 - ✔ Type-check, production build, and all 33 tests pass.
@@ -230,7 +238,7 @@ What has been verified, and what has not:
 - ✔ Production server run over HTTP: security headers, bearer auth, upload validation (SVG disguised as PNG rejected), tampered prices ignored, rate limiting (429), unauthenticated access redirected.
 - ✔ No horizontal overflow on 17 key pages at 390px width.
 - ✔ The production `postgres` driver connects and applies the full migration over the real wire protocol.
-- ✘ **Not run on a real PostgreSQL server.** The full test suite and the app have only run on PGlite (real Postgres compiled to WASM, same SQL). Run `TEST_DATABASE_URL=postgres://… npm test` against an **empty scratch** Postgres database (the tests create their own tables and data) before launch.
+- ✘ **Full suite not yet run on a real PostgreSQL server** (only PGlite so far). Before launch, create an empty scratch DB (e.g. a new **Neon branch** with no migrations), set `TEST_DATABASE_URL` in `.env.local`, then run `npm run test:pg`. The preflight script refuses a database that already has `users` (so your seeded dev branch is never polluted).
 - ✘ **S3/R2 uploads are implemented but untested** against a real bucket (no credentials were available).
 - ✘ No automated browser/E2E suite, no load testing, and no testing on real low-end Android devices or Afghan mobile networks.
 - ✔ Unknown shop/product/order URLs return HTTP 404 in a production build (there is no public `loading.tsx` that would stream a 200 skeleton first).
