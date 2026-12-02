@@ -363,6 +363,81 @@ async function main() {
     assert.equal((await stock(p.id)).stock, 4);
     assert.equal((await stock(p.id)).title, "stock-edit-renamed");
   });
+  await test("the mobile API creates and edits a product only on the caller's shop", async () => {
+    const { applyProductWrite } = await import("../src/lib/product-edit");
+    const img = "/uploads/123e4567-e89b-12d3-a456-426614174000.webp";
+    const createdInput = v.parseProductBody({
+      title: "پیراهن نو",
+      description: "نخ",
+      price: 2500,
+      costPrice: "۱۰۰۰",
+      stock: 4,
+      categoryId: cat.id,
+      available: true,
+      images: [img],
+      shopId: B.s.id,
+    });
+    assert.equal(createdInput.success, true);
+    if (!createdInput.success) return;
+    const created = await applyProductWrite({ shopId: A.s.id, data: createdInput.data });
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    const mine = await seller.getMyProduct(A.s.id, created.id);
+    assert.equal(mine!.product.shopId, A.s.id);
+    assert.equal(mine!.product.title, "پیراهن نو");
+    assert.equal(mine!.product.price, 2500);
+    assert.equal(mine!.product.costPrice, 1000);
+    assert.equal(mine!.product.stock, 4);
+    assert.deepEqual(mine!.images, [img]);
+    assert.equal(await seller.getMyProduct(B.s.id, created.id), null);
+
+    assert.equal(v.parseProductBody({ title: "پیراهن نو", price: 2500, stock: 4, available: true, images: ["https://evil.example/x.png"] }).success, false);
+    assert.equal(v.parseProductBody({ title: "پیراهن نو", price: 2500, stock: 4, available: true }).success, false, "images must be sent");
+
+    const [inactive] = await db.insert(schema.categories).values({ slug: "inactive-cat", nameFa: "خاموش", icon: "x", active: false }).returning();
+    const badCat = v.parseProductBody({ title: "پیراهن", price: 10, stock: 1, available: true, images: [], categoryId: inactive.id });
+    assert.equal(badCat.success, true);
+    if (!badCat.success) return;
+    const blocked = await applyProductWrite({ shopId: A.s.id, data: badCat.data });
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.equal(blocked.error, "category");
+
+    const noBasis = v.parseProductBody({ title: "پیراهن نو", price: 2600, stock: 9, available: true, images: [img], categoryId: cat.id });
+    assert.equal(noBasis.success, true);
+    if (!noBasis.success) return;
+    const refused = await applyProductWrite({ shopId: A.s.id, productId: created.id, data: noBasis.data });
+    assert.equal(refused.ok, false);
+    if (!refused.ok) assert.equal(refused.error, "stock_basis");
+    assert.equal((await stock(created.id)).price, 2500);
+    assert.equal((await stock(created.id)).stock, 4);
+
+    const edited = v.parseProductBody({
+      title: "پیراهن تازه",
+      price: 2600,
+      stock: 4,
+      stockBasis: 4,
+      categoryId: cat.id,
+      available: false,
+      images: [],
+    });
+    assert.equal(edited.success, true);
+    if (!edited.success) return;
+    const saved = await applyProductWrite({ shopId: A.s.id, productId: created.id, data: edited.data });
+    assert.equal(saved.ok, true);
+    if (!saved.ok) return;
+    assert.deepEqual(saved.removedImages, [img]);
+    const after = await seller.getMyProduct(A.s.id, created.id);
+    assert.equal(after!.product.title, "پیراهن تازه");
+    assert.equal(after!.product.price, 2600);
+    assert.equal(after!.product.stock, 4, "same stockBasis leaves reserved units alone");
+    assert.equal(after!.product.available, false);
+    assert.deepEqual(after!.images, []);
+
+    const intruder = await applyProductWrite({ shopId: B.s.id, productId: created.id, data: edited.data });
+    assert.equal(intruder.ok, false);
+    if (!intruder.ok) assert.equal(intruder.error, "not_found");
+    assert.equal((await stock(created.id)).title, "پیراهن تازه");
+  });
   await test("unavailable, hidden-by-admin and suspended-shop products cannot be ordered", async () => {
     const p = await prod(A.s.id, "hidden", 100, 5);
     await db.update(schema.products).set({ status: "hidden" }).where(eq(schema.products.id, p.id));

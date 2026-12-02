@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { OrderStatus } from "@/db/schema";
@@ -5,12 +6,15 @@ import { getCategories, getProductDetail, getShopBySlug, listProducts, listShops
 import { getCustomerForSeller, getDashboardStats, getFinanceSummary, getMyProduct, getOrderCounts, getOrderForSeller, listCustomers, listMyProducts, listOrders } from "@/data/seller";
 import { createSession, getCurrentUser, getMyShop } from "@/lib/auth";
 import { addDays, isIsoDate, kabulDate } from "@/lib/dates";
+import { t } from "@/i18n";
 import { passwordMatches } from "@/lib/password";
 import { err, ok, readJson, zodErr } from "@/lib/api";
 import { toLatinDigits } from "@/lib/format";
 import { getOrderByCode, placeOrders, transitionOrder } from "@/lib/orders-service";
+import { applyProductWrite } from "@/lib/product-edit";
 import { limitByIp, rateLimit } from "@/lib/rate-limit";
-import { checkoutSchema, isUuid, loginSchema } from "@/lib/validation";
+import { deleteImage } from "@/lib/storage";
+import { checkoutSchema, isUuid, loginSchema, parseProductBody } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +39,8 @@ export const dynamic = "force-dynamic";
  *   POST /api/v1/seller/orders/:id/status          { status: accepted|rejected|processing|completed|cancelled, reason? }
  *   GET  /api/v1/seller/products?q=&availability=available|unavailable
  *   GET  /api/v1/seller/products/:id
+ *   POST /api/v1/seller/products                   { title, price, stock, images, description?, costPrice?, categoryId?, available? }
+ *   PATCH /api/v1/seller/products/:id              same fields, plus stockBasis (the stock last read)
  *   POST /api/v1/seller/products/:id/availability  { available: boolean }
  *   GET  /api/v1/seller/customers?q=   ·   GET /api/v1/seller/customers/:id
  *   GET  /api/v1/seller/finance?from=YYYY-MM-DD&to=YYYY-MM-DD   (default: today; max 366 days)
@@ -50,6 +56,25 @@ type Ctx = { params: Promise<{ route: string[] }> };
 
 const ORDER_STATUSES: OrderStatus[] = ["pending", "accepted", "processing", "completed", "rejected", "cancelled"];
 const SELLER_TARGETS: OrderStatus[] = ["accepted", "rejected", "processing", "completed", "cancelled"];
+
+/** Create or edit a product for this seller's shop. `shopId` is never taken from the JSON body. */
+async function writeProduct(shopId: string, body: Record<string, unknown>, productId?: string) {
+  if (productId && !isUuid(productId)) return err(t.v.notFound, 404);
+  const parsed = parseProductBody(body);
+  if (!parsed.success) return zodErr(parsed.error);
+  const saved = await applyProductWrite({ shopId, productId, data: parsed.data });
+  if (!saved.ok) {
+    if (saved.error === "category") return err(t.v.required, 422, { categoryId: t.v.required });
+    if (saved.error === "stock_basis" || saved.error === "stock_conflict") {
+      return err(t.products.stockStale, 409, { stock: t.products.stockStale });
+    }
+    return err(t.v.notFound, 404);
+  }
+  saved.removedImages.forEach((url) => void deleteImage(url));
+  revalidatePath("/dashboard/products");
+  if (productId) revalidatePath(`/product/${productId}`);
+  return ok(await getMyProduct(shopId, saved.id), productId ? undefined : { status: 201 });
+}
 
 /** Resolves the caller to a seller + their own shop (shop id never comes from the request). */
 async function sellerAuth() {
@@ -191,6 +216,8 @@ export async function POST(req: Request, ctx: Ctx) {
     if ("res" in auth) return auth.res;
     const { shop } = auth;
 
+    if (b === "products" && !c) return writeProduct(shop.id, body);
+
     if (b === "orders" && c && d === "status") {
       if (!isUuid(c)) return err("Not found", 404);
       const status = body.status as OrderStatus;
@@ -211,5 +238,18 @@ export async function POST(req: Request, ctx: Ctx) {
     }
   }
 
+  return err("Not found", 404);
+}
+
+export async function PATCH(req: Request, ctx: Ctx) {
+  const [a, b, c, d] = (await ctx.params).route;
+  if (!(req.headers.get("content-type") ?? "").includes("application/json")) return err("Content-Type must be application/json", 415);
+  const body = await readJson(req);
+  if (!body) return err("Invalid JSON body", 400);
+  if (a === "seller" && b === "products" && c && !d) {
+    const auth = await sellerAuth();
+    if ("res" in auth) return auth.res;
+    return writeProduct(auth.shop.id, body, c);
+  }
   return err("Not found", 404);
 }

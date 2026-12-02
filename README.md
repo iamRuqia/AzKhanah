@@ -36,7 +36,7 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 | `npm run dev`          | Applies pending migrations, then starts Next.js |
 | `npm run build` / `start` | Production build / server |
 | `npm run typecheck`    | TypeScript check |
-| `npm test`             | 45 automated tests (isolated temporary database) |
+| `npm test`             | 46 automated tests (isolated temporary database) |
 | `npm run db:generate`  | Generate a new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate`   | Apply migrations to the configured database |
 | `npm run db:seed`      | Categories + admin (idempotent). `db:seed:demo` adds demo data |
@@ -180,7 +180,7 @@ npm start            # put Caddy/Nginx in front for HTTPS; run with pm2/systemd
 
 Base path `/api/v1`. JSON envelope: `{ "ok": true, "data": … }` or `{ "ok": false, "error": "…", "fieldErrors": {…} }`.
 Errors are in Dari. The same business rules (validation, stock, pricing) as the web app apply — the web app and the
-API share one code path (`src/lib/orders-service.ts`, `src/data/*`).
+API share one code path (`src/lib/orders-service.ts`, `src/lib/product-edit.ts`, `src/data/*`).
 
 | Method & path | Auth | Description |
 | --- | --- | --- |
@@ -204,19 +204,21 @@ Authenticated calls use `Authorization: Bearer <token>`; POST bodies must be `ap
 | `GET /seller/orders?status=` · `GET /seller/orders/:id` | Orders (with per-status counts) and order detail |
 | `POST /seller/orders/:id/status` | `{ status, reason? }` — enforces the workflow, restocks on reject/cancel |
 | `GET /seller/products?q&availability` · `GET /seller/products/:id` | Own products |
+| `POST /seller/products` | Create. `{ title, price, stock, images[], description?, costPrice?, categoryId?, available? }` |
+| `PATCH /seller/products/:id` | Edit. Same fields, plus `stockBasis` (the stock last read). The image array replaces the old list. |
 | `POST /seller/products/:id/availability` | `{ available: boolean }` |
 | `GET /seller/customers?q` · `GET /seller/customers/:id` | Customers with spending and history |
 | `GET /seller/finance?from&to` | Income, cost of goods, expenses, profit for a date range (≤ 366 days) |
 
-Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). Creating/editing products from the API is the next step (the web form logic needs extracting into a shared service first).
+Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). Send the returned URL in `images` when creating or editing a product. `stockBasis` on edit is the stock from `GET /seller/products/:id`; send the same number back to leave stock unchanged.
 
 ---
 
 ## Tests and verification
 
-`npm test` runs 45 tests against a throwaway database: input normalization (Persian digits, phone formats),
+`npm test` runs 46 tests against a throwaway database: input normalization (Persian digits, phone formats),
 upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
-product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored.
+product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored, creating and editing a product on the seller's own shop.
 
 What has been verified, and what has not:
 

@@ -230,6 +230,33 @@ export const formToObject = (fd: FormData): Record<string, string> => {
   return o;
 };
 
+const jsonScalar = (v: unknown): string => {
+  if (typeof v === "string") return v;
+  if (typeof v === "boolean") return v ? "true" : "";
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return "";
+};
+
+/**
+ * Mobile JSON for the same product rules as the web form.
+ * Numbers and Persian-digit strings are both accepted. `images` must be the full list.
+ * `shopId` in the body is ignored; the caller supplies the shop.
+ */
+export function parseProductBody(body: Record<string, unknown>) {
+  const images = Array.isArray(body.images) ? JSON.stringify(body.images.map((item) => (typeof item === "string" ? item : ""))) : "{";
+  return productSchema.safeParse({
+    title: jsonScalar(body.title),
+    description: jsonScalar(body.description),
+    price: jsonScalar(body.price),
+    costPrice: jsonScalar(body.costPrice),
+    stock: jsonScalar(body.stock),
+    stockBasis: body.stockBasis === undefined ? "" : jsonScalar(body.stockBasis),
+    categoryId: jsonScalar(body.categoryId),
+    available: jsonScalar(body.available),
+    images,
+  });
+}
+
 export const isUuid = (v: string) => uuid.safeParse(v).success;
 
 /** Escape % _ \ so user text can be used safely inside ILIKE patterns. */

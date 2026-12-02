@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 
-const { products, productImages } = schema;
+const { products, productImages, categories } = schema;
 
 /**
  * Thrown inside the edit transaction so a stale stock write rolls back the
@@ -14,7 +14,7 @@ export class StockConflictError extends Error {
   }
 }
 
-export type ProductEdit = {
+export type ProductInput = {
   categoryId: string | null;
   title: string;
   description: string | null;
@@ -23,18 +23,79 @@ export type ProductEdit = {
   /** Available units the seller wants after this save. */
   stock: number;
   /**
-   * Available units shown when the edit form was rendered.
-   * Checkout may have reserved stock since then. Writing `stock` blindly would
-   * erase those reservations.
+   * Available units the seller last read.
+   * Null on create. On edit, checkout may have reserved stock since that read.
+   * Writing `stock` blindly would erase those reservations.
    */
-  stockBasis: number;
+  stockBasis: number | null;
   available: boolean;
   images: string[];
 };
 
+export type ProductEdit = ProductInput & { stockBasis: number };
+
 export type SaveProductEditResult =
   | { ok: true; removedImages: string[] }
   | { ok: false; error: "not_found" | "stock_conflict" };
+
+/** True when the category is missing (allowed) or is an active category id. */
+export async function isActiveCategory(id: string | null): Promise<boolean> {
+  if (!id) return true;
+  const rows = await db.select({ id: categories.id }).from(categories).where(and(eq(categories.id, id), eq(categories.active, true))).limit(1);
+  return rows.length > 0;
+}
+
+/** Inserts one product for `shopId`. The shop id is the caller's, never a field from the client. */
+export async function createProduct(args: { shopId: string; data: ProductInput }): Promise<{ id: string }> {
+  const { shopId, data } = args;
+  return db.transaction(async (tx) => {
+    const [p] = await tx
+      .insert(products)
+      .values({
+        shopId,
+        categoryId: data.categoryId,
+        title: data.title,
+        description: data.description,
+        price: data.price,
+        costPrice: data.costPrice,
+        stock: data.stock,
+        available: data.available,
+      })
+      .returning({ id: products.id });
+    if (data.images.length) {
+      await tx.insert(productImages).values(data.images.map((url, position) => ({ productId: p.id, url, position })));
+    }
+    return { id: p.id };
+  });
+}
+
+export type ProductWriteResult =
+  | { ok: true; id: string; removedImages: string[] }
+  | { ok: false; error: "category" | "stock_basis" | "stock_conflict" | "not_found" };
+
+/**
+ * Create (`productId` omitted) or edit one product for `shopId`.
+ * The web form and the mobile API both call this, so stock and category rules stay the same.
+ */
+export async function applyProductWrite(args: {
+  shopId: string;
+  productId?: string;
+  data: ProductInput;
+}): Promise<ProductWriteResult> {
+  if (!(await isActiveCategory(args.data.categoryId))) return { ok: false, error: "category" };
+  if (!args.productId) {
+    const created = await createProduct(args);
+    return { ok: true, id: created.id, removedImages: [] };
+  }
+  if (args.data.stockBasis === null) return { ok: false, error: "stock_basis" };
+  const saved = await saveProductEdit({
+    shopId: args.shopId,
+    productId: args.productId,
+    data: { ...args.data, stockBasis: args.data.stockBasis },
+  });
+  if (!saved.ok) return saved;
+  return { ok: true, id: args.productId, removedImages: saved.removedImages };
+}
 
 /**
  * Updates one product owned by `shopId`.
