@@ -186,6 +186,23 @@ async function main() {
     assert.equal(pickClientIp("6.6.6.6", "6.6.6.6", 0), "local", "hops=0: untrusted headers ignored");
     assert.equal(pickClientIp("a".repeat(300), null).length, 64, "length capped");
   });
+  await test("rate limits live in the database and two requests at once share one count", async () => {
+    const { rateLimit } = await import("../src/lib/rate-limit");
+    const key = `t-${crypto.randomUUID()}`;
+    assert.equal((await rateLimit(key, 2, 60_000)).ok, true);
+    assert.equal((await rateLimit(key, 2, 60_000)).ok, true);
+    const blocked = await rateLimit(key, 2, 60_000);
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.retryAfterSec >= 1);
+
+    const parallelKey = `p-${crypto.randomUUID()}`;
+    const results = await Promise.all([rateLimit(parallelKey, 1, 60_000), rateLimit(parallelKey, 1, 60_000)]);
+    assert.equal(results.filter((r) => r.ok).length, 1, "a second instance must not get its own allowance");
+
+    await db.update(schema.rateLimits).set({ resetAt: new Date(Date.now() - 1000) }).where(eq(schema.rateLimits.key, key));
+    assert.equal((await rateLimit(key, 2, 60_000)).ok, true, "a finished window starts over");
+    assert.equal((await db.select().from(schema.rateLimits).where(eq(schema.rateLimits.key, key)))[0].count, 1);
+  });
   await test("admin temporary passwords: 12 readable chars, no look-alikes, never repeat", async () => {
     const { makeTempPassword } = await import("../src/lib/password");
     const seen = new Set<string>();

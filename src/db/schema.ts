@@ -70,6 +70,17 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
+/** Shared fixed-window counters. One row per key, so every server instance enforces the same limit. */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("rate_limits_reset_idx").on(t.resetAt)],
+);
+
 /* ───────────── Sellers & shops ───────────── */
 export const sellerProfiles = pgTable("seller_profiles", {
   userId: uuid("user_id")

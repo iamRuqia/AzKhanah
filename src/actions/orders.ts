@@ -22,7 +22,7 @@ export async function checkoutAction(_prev: FormState, fd: FormData): Promise<Fo
     if (err.fieldErrors?.items) err.error = err.fieldErrors.items;
     return err;
   }
-  if (!rateLimit(`checkout:${parsed.data.phone}`, 8, 60 * 60_000).ok) return fail(t.v.tooMany, fd);
+  if (!(await rateLimit(`checkout:${parsed.data.phone}`, 8, 60 * 60_000)).ok) return fail(t.v.tooMany, fd);
 
   const res = await placeOrders(parsed.data);
   if (!res.ok) return fail(res.error, fd);

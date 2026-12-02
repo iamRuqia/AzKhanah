@@ -11,7 +11,7 @@ export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: t.v.notAllowed }, { status: 401 });
 
-  const rl = rateLimit(`upload:${user.id}`, 60, 10 * 60_000);
+  const rl = await rateLimit(`upload:${user.id}`, 60, 10 * 60_000);
   if (!rl.ok) return NextResponse.json({ error: t.v.tooMany }, { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } });
 
   const declared = Number(req.headers.get("content-length") ?? 0);

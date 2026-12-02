@@ -21,6 +21,6 @@ export function isBotUserAgent(ua: string | null | undefined): boolean {
 export async function recordProductView(productId: string, ua: string | null | undefined, ip: string): Promise<boolean> {
   if (isBotUserAgent(ua)) return false;
   const key = `view:${ip || "local"}:${productId}`;
-  if (!rateLimit(key, 1, VIEW_WINDOW_MS).ok) return false;
+  if (!(await rateLimit(key, 1, VIEW_WINDOW_MS)).ok) return false;
   return bumpProductView(productId);
 }

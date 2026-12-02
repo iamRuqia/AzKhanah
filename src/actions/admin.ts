@@ -35,7 +35,7 @@ export async function setUserStatusAction(userId: string, status: "active" | "su
  */
 export async function resetUserPasswordAction(userId: string, _prev: FormState, _fd: FormData): Promise<FormState> {
   const admin = await requireAdmin();
-  if (!rateLimit(`admin-reset:${admin.id}`, 20, 60 * 60_000).ok) return fail(t.v.tooMany);
+  if (!(await rateLimit(`admin-reset:${admin.id}`, 20, 60 * 60_000)).ok) return fail(t.v.tooMany);
   if (!isUuid(userId) || userId === admin.id) return fail(t.admin.resetFailed);
 
   const [target] = await db.select({ id: schema.users.id, role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);

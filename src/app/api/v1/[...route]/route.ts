@@ -200,7 +200,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) return zodErr(parsed.error);
     const { phone, password } = parsed.data;
-    if (!(await limitByIp("api-login", 30, 10 * 60_000)).ok || !rateLimit(`login:${phone}`, 8, 10 * 60_000).ok) {
+    if (!(await limitByIp("api-login", 30, 10 * 60_000)).ok || !(await rateLimit(`login:${phone}`, 8, 10 * 60_000)).ok) {
       return err("Too many requests", 429);
     }
     const [user] = await db.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1);

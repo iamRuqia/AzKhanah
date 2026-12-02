@@ -40,7 +40,7 @@ export async function loginAction(_prev: FormState, fd: FormData): Promise<FormS
   if (!parsed.success) return zodFail(parsed.error, fd);
   const { phone, password } = parsed.data;
 
-  if (!(await limitByIp("login", 30, 10 * 60_000)).ok || !rateLimit(`login:${phone}`, 8, 10 * 60_000).ok) {
+  if (!(await limitByIp("login", 30, 10 * 60_000)).ok || !(await rateLimit(`login:${phone}`, 8, 10 * 60_000)).ok) {
     return fail(t.v.tooMany, fd);
   }
 
@@ -63,7 +63,7 @@ export async function changePasswordAction(_prev: FormState, fd: FormData): Prom
   if (!user) return fail(t.v.notAllowed);
   const parsed = passwordChangeSchema.safeParse(formToObject(fd));
   if (!parsed.success) return zodFail(parsed.error, fd);
-  if (!rateLimit(`pwchange:${user.id}`, 5, 10 * 60_000).ok) return fail(t.v.tooMany);
+  if (!(await rateLimit(`pwchange:${user.id}`, 5, 10 * 60_000)).ok) return fail(t.v.tooMany);
 
   if (!(await verifyPassword(parsed.data.current, user.passwordHash))) {
     return fail(t.settings.wrongCurrent, fd, { current: t.settings.wrongCurrent });

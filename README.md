@@ -36,7 +36,7 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 | `npm run dev`          | Applies pending migrations, then starts Next.js |
 | `npm run build` / `start` | Production build / server |
 | `npm run typecheck`    | TypeScript check |
-| `npm test`             | 46 automated tests (isolated temporary database) |
+| `npm test`             | 47 automated tests (isolated temporary database) |
 | `npm run db:generate`  | Generate a new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate`   | Apply migrations to the configured database |
 | `npm run db:seed`      | Categories + admin (idempotent). `db:seed:demo` adds demo data |
@@ -116,7 +116,7 @@ snapshot title/price/cost so history survives product edits and deletion.
 - **Authorization is enforced on the server**, on every request: `requireSeller()` / `requireAdmin()` in layouts, pages **and** actions. Every seller query takes the shop id from the signed-in user — never from the URL or form — so a seller cannot read or change another seller's products, orders, customers or finances (covered by tests).
 - **Validation:** all input goes through Zod on the server (Dari messages). Text is normalized (Arabic/Persian letters, control characters stripped). Search terms are escaped for `ILIKE`. SQL is parameterized by Drizzle.
 - **Uploads:** authenticated + rate-limited; type detected from magic bytes (not filename/MIME); only JPEG/PNG/WebP, ≤5 MB; SVG/HTML rejected; served with `nosniff` and a locked-down CSP. Only URLs we generated can be stored in the database.
-- **Rate limiting:** login, registration, checkout, order lookup, uploads, reports, password change (in-memory; see Next steps for multi-instance).
+- **Rate limiting:** login, registration, checkout, order lookup, uploads, reports, password change. Counts are stored in Postgres, so every server instance shares them.
 - **Headers:** `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`. React escapes all output.
 - No secret is exposed to the browser. Only `NEXT_PUBLIC_*` variables are public.
 
@@ -172,7 +172,7 @@ npm ci && npm run db:migrate && npm run db:seed && npm run build
 npm start            # put Caddy/Nginx in front for HTTPS; run with pm2/systemd
 ```
 
-> **Rate limiting is per-process memory.** That is fine for one instance. Before running several instances (or on serverless where instances are short-lived), move `src/lib/rate-limit.ts` to Redis/Upstash — the function signature is already isolated.
+> **Rate limiting is stored in Postgres** (`rate_limits`). Every instance shares the same counts, including short-lived serverless instances that use the same `DATABASE_URL`.
 
 ---
 
@@ -216,9 +216,9 @@ Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). S
 
 ## Tests and verification
 
-`npm test` runs 46 tests against a throwaway database: input normalization (Persian digits, phone formats),
+`npm test` runs 47 tests against a throwaway database: input normalization (Persian digits, phone formats),
 upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
-product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored, creating and editing a product on the seller's own shop.
+product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored, creating and editing a product on the seller's own shop, rate limits stored in the database.
 
 What has been verified, and what has not:
 
