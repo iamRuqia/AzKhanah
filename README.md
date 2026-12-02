@@ -133,6 +133,7 @@ See [`.env.example`](./.env.example). Summary:
 | `DATABASE_URL` | **yes** | PostgreSQL connection string (empty ⇒ embedded dev DB) |
 | `PG_POOL_MAX` | recommended on Vercel | Pool size (1–3 on serverless) |
 | `STORAGE_DRIVER` | yes | `local` or `s3` |
+| `LOCAL_STORAGE_PATH` (`UPLOAD_DIR` alias) | when `local` | Absolute folder for uploads on cPanel/VPS (default: `./.data/uploads`). Served at `/uploads/…` by the app — not via `public_html` |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_URL`, `S3_REGION` | when `s3` | R2 / S3 / MinIO bucket |
 | `ALLOWED_COUNTRY_CODES` | for release | Calling codes allowed to sign up / log in, e.g. `93`. **Empty = any country (default).** Not applied to order checkout |
 | `DEFAULT_COUNTRY` | no | ISO country assumed for numbers typed without `+`/`00`, pre-selected in the picker (default `AF`) |
@@ -166,8 +167,27 @@ Neon's **pooled** connection with `PG_POOL_MAX=3`. Notes:
    (Do **not** run `db:seed:demo` or `db:reset` in production.) Run `npm run db:migrate` again on every deploy that includes new migrations.
 5. Deploy, open `/login` with the admin account, and review categories in `/admin/categories`.
 
-### Option B — a single VPS (e.g. Hetzner/DigitalOcean) with local disk
-Install Node 20+ and PostgreSQL, set `DATABASE_URL`, keep `STORAGE_DRIVER=local` (back up `./.data/uploads`), then:
+### Option B — one server with local disk (VPS or cPanel with Node.js)
+
+Install Node 20+, set `DATABASE_URL` (Neon is fine), then:
+
+```env
+STORAGE_DRIVER=local
+LOCAL_STORAGE_PATH=/home/YOUR_CPANEL_USER/az-khana-storage/uploads
+```
+
+Images are **not** dropped in `public_html`. The app stores files on disk and serves them at `GET /uploads/<uuid>.webp` with correct MIME headers and security headers.
+
+**cPanel (e.g. tick.company) — manual steps**
+
+1. **Setup Node.js App** (or equivalent): application root = where you cloned the repo (e.g. `/home/user/az-khana`), Node 20+, start `npm start` (production build).
+2. **Create folder** (File Manager): `/home/user/az-khana-storage/uploads` — sibling to `public_html`, **not** inside `public_html`.
+3. **Permissions:** `755` on `az-khana-storage` and `uploads`; owner = the Linux user that runs Node (often your cPanel user).
+4. **Proxy:** point the site (subdomain or main domain) at the Node port; all traffic including `/uploads/…` must hit the Next.js app.
+5. **Back up** `az-khana-storage/uploads` regularly (cPanel Backup or rsync).
+
+To use R2 later, set `STORAGE_DRIVER=s3` and the `S3_*` variables; local files and R2 code paths both stay in the repo.
+
 ```bash
 npm ci && npm run db:migrate && npm run db:seed && npm run build
 npm start            # put Caddy/Nginx in front for HTTPS; run with pm2/systemd

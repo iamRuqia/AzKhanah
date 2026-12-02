@@ -4,11 +4,20 @@ import path from "node:path";
 
 /**
  * Image storage with two drivers behind one interface:
- *  - local → files in ./.data/uploads, served by /uploads/[name]   (development, single server)
+ *  - local → disk (LOCAL_STORAGE_PATH or ./.data/uploads), served by GET /uploads/[name]
  *  - s3    → any S3-compatible bucket (AWS S3, Cloudflare R2, MinIO) (production / Vercel)
+ *
+ * Set STORAGE_DRIVER=s3 to use R2/S3; any other value (including unset) uses local disk.
  */
-export const UPLOAD_DIR = path.join(process.cwd(), ".data", "uploads");
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+const defaultUploadDir = () => path.join(process.cwd(), ".data", "uploads");
+
+/** Where local uploads are written. Override on cPanel/VPS with LOCAL_STORAGE_PATH (absolute path recommended). */
+export function getUploadDir(): string {
+  const raw = process.env.LOCAL_STORAGE_PATH?.trim() || process.env.UPLOAD_DIR?.trim();
+  return raw ? path.resolve(raw) : defaultUploadDir();
+}
 
 export type ImageKind = { ext: "jpg" | "png" | "webp"; mime: string };
 
@@ -59,8 +68,9 @@ export async function saveImage(buf: Buffer, kind: ImageKind): Promise<string> {
     if (!res.ok) throw new Error(`S3 upload failed: ${res.status}`);
     return `${c.publicUrl}/${name}`;
   }
-  await mkdir(UPLOAD_DIR, { recursive: true });
-  await writeFile(path.join(UPLOAD_DIR, name), buf);
+  const dir = getUploadDir();
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, name), buf);
   return `/uploads/${name}`;
 }
 
@@ -75,7 +85,7 @@ export async function deleteImage(url: string): Promise<void> {
       return;
     }
     const name = localUploadName(url);
-    if (name) await unlink(path.join(UPLOAD_DIR, name));
+    if (name) await unlink(path.join(getUploadDir(), name));
   } catch {
     /* orphaned files are harmless */
   }
@@ -84,7 +94,7 @@ export async function deleteImage(url: string): Promise<void> {
 export async function readLocalUpload(name: string): Promise<Buffer | null> {
   if (!/^[a-f0-9-]{36}\.(?:jpg|png|webp)$/.test(name)) return null;
   try {
-    return await readFile(path.join(UPLOAD_DIR, name));
+    return await readFile(path.join(getUploadDir(), name));
   } catch {
     return null;
   }

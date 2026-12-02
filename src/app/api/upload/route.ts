@@ -6,7 +6,7 @@ import { t } from "@/i18n";
 
 export const runtime = "nodejs";
 
-/** Authenticated image upload. Validates real file type (magic bytes) and size before storing. */
+/** Authenticated image upload. STORAGE_DRIVER=s3 → R2/S3; otherwise writes to LOCAL_STORAGE_PATH (see storage.ts). */
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: t.v.notAllowed }, { status: 401 });
