@@ -7,6 +7,7 @@ import { t } from "@/i18n";
 import { destroyOtherSessions, endSession, getCurrentUser, hashPassword, homeFor, startSession, verifyPassword } from "@/lib/auth";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
 import { passwordMatches } from "@/lib/password";
+import { createSellerAccount } from "@/lib/register-account";
 import { limitByIp, rateLimit } from "@/lib/rate-limit";
 import { formToObject, loginSchema, passwordChangeSchema, registerSchema } from "@/lib/validation";
 
@@ -22,11 +23,15 @@ export async function registerAction(_prev: FormState, fd: FormData): Promise<Fo
   const existing = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
   if (existing.length) return fail(t.v.phoneTaken, fd, { phone: t.v.phoneTaken });
 
-  const [user] = await db
-    .insert(schema.users)
-    .values({ name, phone, passwordHash: await hashPassword(password), role: "seller" })
-    .returning({ id: schema.users.id });
-  await startSession(user.id);
+  let created: Awaited<ReturnType<typeof createSellerAccount>>;
+  try {
+    created = await createSellerAccount({ name, phone, passwordHash: await hashPassword(password) });
+  } catch (e) {
+    console.error("register failed", e);
+    return fail(t.common.unknownError, fd);
+  }
+  if (!created.ok) return fail(t.v.phoneTaken, fd, { phone: t.v.phoneTaken });
+  await startSession(created.userId);
   redirect("/onboarding");
 }
 

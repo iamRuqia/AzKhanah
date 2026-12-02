@@ -197,6 +197,23 @@ async function main() {
     const wrongMs = Date.now() - wrongStarted;
     assert.ok(missingMs >= 10 && wrongMs >= 10, `missing ${missingMs}ms, wrong ${wrongMs}ms`);
   });
+  await test("two signups with the same phone: one account is created, the other is told it is taken", async () => {
+    const { createSellerAccount } = await import("../src/lib/register-account");
+    const passwordHash = await hashPassword("Secret-1234");
+    const phone = "+93700000991";
+    const [a, b] = await Promise.all([
+      createSellerAccount({ name: "یک", phone, passwordHash }),
+      createSellerAccount({ name: "دو", phone, passwordHash }),
+    ]);
+    const results = [a, b];
+    assert.equal(results.filter((r) => r.ok).length, 1);
+    assert.equal(results.filter((r) => !r.ok && r.error === "phone_taken").length, 1);
+    const rows = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
+    assert.equal(rows.length, 1);
+    const again = await createSellerAccount({ name: "سه", phone, passwordHash });
+    assert.equal(again.ok, false);
+    if (!again.ok) assert.equal(again.error, "phone_taken");
+  });
 
   /* ───────── Fixtures: 2 sellers, 1 shop each, a few products ───────── */
   const [cat] = await db.insert(schema.categories).values({ slug: "clothing", nameFa: "لباس", icon: "shirt" }).returning();

@@ -36,7 +36,7 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 | `npm run dev`          | Applies pending migrations, then starts Next.js |
 | `npm run build` / `start` | Production build / server |
 | `npm run typecheck`    | TypeScript check |
-| `npm test`             | 43 automated tests (isolated temporary database) |
+| `npm test`             | 44 automated tests (isolated temporary database) |
 | `npm run db:generate`  | Generate a new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate`   | Apply migrations to the configured database |
 | `npm run db:seed`      | Categories + admin (idempotent). `db:seed:demo` adds demo data |
@@ -214,8 +214,8 @@ Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). C
 
 ## Tests and verification
 
-`npm test` runs 43 tests against a throwaway database: input normalization (Persian digits, phone formats),
-upload sniffing, login timing (unknown phone still runs the password check), order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
+`npm test` runs 44 tests against a throwaway database: input normalization (Persian digits, phone formats),
+upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
 product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility.
 
 What has been verified, and what has not:
