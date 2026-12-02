@@ -24,3 +24,15 @@ export async function verifyPassword(password: string, stored: string): Promise<
   const actual = await scrypt(password, Buffer.from(saltHex, "hex"), expected.length);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
+
+/**
+ * A real scrypt record used when no account exists. Login must spend the same
+ * work for an unknown phone as for a wrong password, or the timing gives the
+ * number away.
+ */
+const DUMMY_HASH = `scrypt$${"00".repeat(16)}$${"00".repeat(64)}`;
+
+/** Always runs one scrypt verification. Returns false when the account or the password is wrong. */
+export async function passwordMatches(password: string, storedHash: string | null | undefined): Promise<boolean> {
+  return verifyPassword(password, storedHash || DUMMY_HASH);
+}

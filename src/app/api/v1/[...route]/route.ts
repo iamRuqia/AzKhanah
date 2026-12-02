@@ -5,7 +5,7 @@ import { getCategories, getProductDetail, getShopBySlug, listProducts, listShops
 import { getCustomerForSeller, getDashboardStats, getFinanceSummary, getMyProduct, getOrderCounts, getOrderForSeller, listCustomers, listMyProducts, listOrders } from "@/data/seller";
 import { createSession, getCurrentUser, getMyShop } from "@/lib/auth";
 import { addDays, isIsoDate, kabulDate } from "@/lib/dates";
-import { verifyPassword } from "@/lib/password";
+import { passwordMatches } from "@/lib/password";
 import { err, ok, readJson, zodErr } from "@/lib/api";
 import { toLatinDigits } from "@/lib/format";
 import { getOrderByCode, placeOrders, transitionOrder } from "@/lib/orders-service";
@@ -179,7 +179,7 @@ export async function POST(req: Request, ctx: Ctx) {
       return err("Too many requests", 429);
     }
     const [user] = await db.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
-    const valid = user ? await verifyPassword(password, user.passwordHash) : false;
+    const valid = await passwordMatches(password, user?.passwordHash);
     if (!user || !valid) return err("Invalid phone or password", 401);
     if (user.status !== "active") return err("Account suspended", 403);
     const { token, expiresAt } = await createSession(user.id);

@@ -6,11 +6,9 @@ import { db, schema } from "@/db";
 import { t } from "@/i18n";
 import { destroyOtherSessions, endSession, getCurrentUser, hashPassword, homeFor, startSession, verifyPassword } from "@/lib/auth";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
+import { passwordMatches } from "@/lib/password";
 import { limitByIp, rateLimit } from "@/lib/rate-limit";
 import { formToObject, loginSchema, passwordChangeSchema, registerSchema } from "@/lib/validation";
-
-// Constant-time-ish defence against user enumeration: always do one scrypt verification.
-const DUMMY_HASH = `scrypt$${"00".repeat(16)}$${"00".repeat(64)}`;
 
 const safeNext = (v: unknown) => (typeof v === "string" && /^\/[a-zA-Z0-9\-_/]*$/.test(v) && !v.startsWith("//") ? v : null);
 
@@ -42,7 +40,7 @@ export async function loginAction(_prev: FormState, fd: FormData): Promise<FormS
   }
 
   const [user] = await db.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
-  const ok = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
+  const ok = await passwordMatches(password, user?.passwordHash);
   if (!user || !ok) return fail(t.v.wrongCredentials, fd);
   if (user.status !== "active") return fail(t.v.accountSuspended, fd);
 

@@ -185,6 +185,18 @@ async function main() {
     assert.equal(await verifyPassword("x", "garbage"), false);
     assert.notEqual(h, await hashPassword("Secret-123"), "salted");
   });
+  await test("login password check runs scrypt even when no account exists", async () => {
+    const { passwordMatches } = await import("../src/lib/password");
+    const h = await hashPassword("Secret-123");
+    assert.equal(await passwordMatches("Secret-123", h), true);
+    const missingStarted = Date.now();
+    assert.equal(await passwordMatches("Secret-123", null), false);
+    const missingMs = Date.now() - missingStarted;
+    const wrongStarted = Date.now();
+    assert.equal(await passwordMatches("nope", h), false);
+    const wrongMs = Date.now() - wrongStarted;
+    assert.ok(missingMs >= 10 && wrongMs >= 10, `missing ${missingMs}ms, wrong ${wrongMs}ms`);
+  });
 
   /* ───────── Fixtures: 2 sellers, 1 shop each, a few products ───────── */
   const [cat] = await db.insert(schema.categories).values({ slug: "clothing", nameFa: "لباس", icon: "shirt" }).returning();
