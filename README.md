@@ -242,7 +242,7 @@ Authenticated calls use `Authorization: Bearer <token>`; POST bodies must be `ap
 | `GET /seller/customers?q` · `GET /seller/customers/:id` | Customers with spending and history |
 | `GET /seller/finance?from&to` | Income, cost of goods, expenses, profit for a date range (≤ 366 days) |
 
-Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). Send the returned URL in `images` when creating or editing a product. `stockBasis` on edit is the stock from `GET /seller/products/:id`; send the same number back to leave stock unchanged.
+Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). The server strips EXIF, XMP, IPTC, and GPS before saving (camera orientation is kept; no extra image library). Send the returned URL in `images` when creating or editing a product. `stockBasis` on edit is the stock from `GET /seller/products/:id`; send the same number back to leave stock unchanged.
 
 ---
 

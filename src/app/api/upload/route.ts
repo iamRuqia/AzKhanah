@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
-import { MAX_UPLOAD_BYTES, saveImage, sniffImage } from "@/lib/storage";
+import { ImageRejectedError, MAX_UPLOAD_BYTES, saveImage, sniffImage } from "@/lib/storage";
 import { t } from "@/i18n";
 
 export const runtime = "nodejs";
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
   try {
     return NextResponse.json({ url: await saveImage(buf, kind) });
   } catch (e) {
+    if (e instanceof ImageRejectedError) return NextResponse.json({ error: t.v.image }, { status: 400 });
     console.error("upload failed", e);
     return NextResponse.json({ error: t.uploader.failed }, { status: 500 });
   }

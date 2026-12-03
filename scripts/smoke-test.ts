@@ -135,6 +135,118 @@ async function main() {
     assert.equal(sniffImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")), null);
     assert.equal(sniffImage(Buffer.from("<html><script>alert(1)</script></html>......")), null);
   });
+  await test("stored photos lose GPS and other metadata, and keep camera orientation", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { readFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { stripImageMetadata, readOrientation } = await import("../src/lib/image-metadata");
+    const { saveImage, readLocalUpload, sniffImage: sniff, ImageRejectedError } = await import("../src/lib/storage");
+
+    const segment = (marker: number, content: Buffer) => {
+      const out = Buffer.alloc(4 + content.length);
+      out[0] = 0xff;
+      out[1] = marker;
+      out.writeUInt16BE(content.length + 2, 2);
+      content.copy(out, 4);
+      return out;
+    };
+    const tiff = Buffer.alloc(26 + "GPSDATA1234".length);
+    tiff.write("II", 0, "ascii");
+    tiff.writeUInt16LE(42, 2);
+    tiff.writeUInt32LE(8, 4);
+    tiff.writeUInt16LE(1, 8);
+    tiff.writeUInt16LE(0x0112, 10);
+    tiff.writeUInt16LE(3, 12);
+    tiff.writeUInt32LE(1, 14);
+    tiff.writeUInt16LE(6, 18);
+    tiff.write("GPSDATA1234", 26, "ascii");
+    const jpeg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      segment(0xe1, Buffer.concat([Buffer.from("Exif\0\0", "ascii"), tiff])),
+      segment(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0<tiff:Orientation>6</tiff:Orientation><gps:GPSLatitude>34.5</gps:GPSLatitude>', "ascii")),
+      segment(0xfe, Buffer.from("SECRETLOC", "ascii")),
+      segment(0xe0, Buffer.from("JFIF\0\x01\x01\0\0\x01\0\x01\0\0", "ascii")),
+      Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x7f, 0xff, 0xd9]),
+    ]);
+    const stripped = stripImageMetadata(jpeg);
+    assert.ok(stripped);
+    if (!stripped) return;
+    assert.equal(sniff(stripped)?.ext, "jpg");
+    assert.equal(stripped.includes(Buffer.from("GPSDATA1234")), false);
+    assert.equal(stripped.includes(Buffer.from("GPSLatitude")), false);
+    assert.equal(stripped.includes(Buffer.from("SECRETLOC")), false);
+    assert.equal(stripped.includes(Buffer.from("JFIF")), true);
+    const exifAt = stripped.indexOf(Buffer.from("Exif\0\0", "ascii"));
+    assert.ok(exifAt >= 0);
+    assert.equal(readOrientation(stripped.subarray(exifAt + 6)), 6);
+
+    const chunk = (type: string, data: Buffer) => {
+      const out = Buffer.alloc(12 + data.length);
+      out.writeUInt32BE(data.length, 0);
+      out.write(type, 4, "ascii");
+      data.copy(out, 8);
+      return out;
+    };
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", Buffer.alloc(13)),
+      chunk("eXIf", Buffer.from("GPSDATA1234", "ascii")),
+      chunk("tEXt", Buffer.from("Comment\0SECRETLOC", "ascii")),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+    const pngOut = stripImageMetadata(png);
+    assert.ok(pngOut);
+    assert.equal(pngOut!.includes(Buffer.from("GPSDATA1234")), false);
+    assert.equal(pngOut!.includes(Buffer.from("SECRETLOC")), false);
+    assert.equal(pngOut!.includes(Buffer.from("IHDR")), true);
+    assert.equal(sniff(pngOut!)?.ext, "png");
+
+    const webpChunk = (id: string, data: Buffer) => {
+      const header = Buffer.alloc(8);
+      header.write(id, 0, 4, "ascii");
+      header.writeUInt32LE(data.length, 4);
+      return Buffer.concat([header, data, data.length & 1 ? Buffer.from([0]) : Buffer.alloc(0)]);
+    };
+    const vp8x = Buffer.alloc(10);
+    vp8x[0] = 0b00001100;
+    const exifPayload = Buffer.concat([tiff]);
+    const webpBody = Buffer.concat([webpChunk("VP8X", vp8x), webpChunk("EXIF", exifPayload), webpChunk("XMP ", Buffer.from("GPSLatitude")), webpChunk("VP8 ", Buffer.from("frame-bytes"))]);
+    const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP"), webpBody]);
+    webp.writeUInt32LE(4 + webpBody.length, 4);
+    const webpOut = stripImageMetadata(webp);
+    assert.ok(webpOut);
+    assert.equal(webpOut!.toString("ascii", 0, 4), "RIFF");
+    assert.equal(webpOut!.toString("ascii", 8, 12), "WEBP");
+    assert.equal(webpOut!.includes(Buffer.from("GPSDATA1234")), false);
+    assert.equal(webpOut!.includes(Buffer.from("GPSLatitude")), false);
+    assert.equal(webpOut!.includes(Buffer.from("frame-bytes")), true);
+    assert.equal(sniff(webpOut!)?.ext, "webp");
+    const flagAt = webpOut!.indexOf(Buffer.from("VP8X"));
+    assert.equal(webpOut![flagAt + 8] & 0b00001100, 0b00000100, "EXIF flag stays, XMP flag is cleared");
+
+    const prevDriver = process.env.STORAGE_DRIVER;
+    const prevPath = process.env.LOCAL_STORAGE_PATH;
+    process.env.STORAGE_DRIVER = "local";
+    process.env.LOCAL_STORAGE_PATH = mkdtempSync(path.join(tmpdir(), "azk-exif-"));
+    try {
+      const url = await saveImage(jpeg, { ext: "jpg", mime: "image/jpeg" });
+      const stored = await readFile(path.join(process.env.LOCAL_STORAGE_PATH, url.slice("/uploads/".length)));
+      assert.equal(stored.includes(Buffer.from("GPSDATA1234")), false);
+      assert.equal(stored.includes(Buffer.from("JFIF")), true);
+      assert.equal(await readLocalUpload(url.slice("/uploads/".length)) !== null, true);
+      const bad = Buffer.alloc(16);
+      bad[0] = 0xff;
+      bad[1] = 0xd8;
+      bad[2] = 0xff;
+      bad[3] = 0x00;
+      await assert.rejects(() => saveImage(bad, { ext: "jpg", mime: "image/jpeg" }), ImageRejectedError);
+    } finally {
+      if (prevDriver === undefined) delete process.env.STORAGE_DRIVER;
+      else process.env.STORAGE_DRIVER = prevDriver;
+      if (prevPath === undefined) delete process.env.LOCAL_STORAGE_PATH;
+      else process.env.LOCAL_STORAGE_PATH = prevPath;
+    }
+  });
   await test("Arabic letter variants normalize for consistent search", () => {
     assert.equal(normalizeText("كتاب يك"), "کتاب یک");
   });

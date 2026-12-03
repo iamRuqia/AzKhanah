@@ -3,6 +3,7 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq, or } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { stripImageMetadata } from "./image-metadata";
 
 /**
  * Image storage with two drivers behind one interface:
@@ -57,22 +58,36 @@ async function s3Client() {
   return { c, client: new AwsClient({ accessKeyId: c.key, secretAccessKey: c.secret, region: c.region, service: "s3" }) };
 }
 
-/** Store an already-validated image and return its public URL. */
+/** The bytes were not a JPEG, PNG, or WebP we could store without their metadata. */
+export class ImageRejectedError extends Error {
+  constructor() {
+    super("IMAGE_REJECTED");
+    this.name = "ImageRejectedError";
+  }
+}
+
+/**
+ * Store an already-validated image and return its public URL.
+ * Metadata (EXIF, XMP, GPS, IPTC, comments) is removed first. Orientation is kept.
+ */
 export async function saveImage(buf: Buffer, kind: ImageKind): Promise<string> {
-  const name = `${randomUUID()}.${kind.ext}`;
+  const stripped = stripImageMetadata(buf);
+  const stored = stripped ? sniffImage(stripped) : null;
+  if (!stripped || !stored || stored.ext !== kind.ext) throw new ImageRejectedError();
+  const name = `${randomUUID()}.${stored.ext}`;
   if (useS3()) {
     const { c, client } = await s3Client();
     const res = await client.fetch(`${c.endpoint}/${c.bucket}/${name}`, {
       method: "PUT",
-      headers: { "Content-Type": kind.mime, "Cache-Control": "public, max-age=31536000, immutable" },
-      body: new Uint8Array(buf),
+      headers: { "Content-Type": stored.mime, "Cache-Control": "public, max-age=31536000, immutable" },
+      body: new Uint8Array(stripped),
     });
     if (!res.ok) throw new Error(`S3 upload failed: ${res.status}`);
     return `${c.publicUrl}/${name}`;
   }
   const dir = getUploadDir();
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), buf);
+  await writeFile(path.join(dir, name), stripped);
   return `/uploads/${name}`;
 }
 
