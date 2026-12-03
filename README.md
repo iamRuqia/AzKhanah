@@ -153,6 +153,8 @@ Neon's **pooled** connection with `PG_POOL_MAX=3`. Notes:
 - Neon's URLs include `channel_binding=require`; the driver accepts them unchanged.
 - Setting `DATABASE_URL` in `.env.local` makes `npm run dev` migrate and use *that* database. Keep production credentials out of `.env.local`; use a separate Neon branch for development.
 - `db:seed:demo` refuses to run when `DATABASE_URL` is set (override: `ALLOW_DEMO_SEED=1`, staging only). `db:reset` always refuses.
+- `db:seed` refuses to run when `DATABASE_URL` is set and `ADMIN_PASSWORD` is missing, shorter than 12 characters, or still `ChangeMe-Admin-123`. That default is only for the embedded dev database.
+- With `NODE_ENV=production`, the app throws on startup if `DATABASE_URL` is empty. It does not fall back to the embedded database.
 - The CLI (`npx neonctl …`) can create/claim projects and print connection strings, so none of this needs the web console.
 
 ### Option A — Vercel + managed Postgres + R2 (recommended to start)

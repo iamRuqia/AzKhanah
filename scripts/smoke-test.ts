@@ -251,6 +251,36 @@ async function main() {
     if (!again.ok) assert.equal(again.error, "phone_taken");
   });
 
+  await test("production refuses the embedded database and the published admin password", async () => {
+    const { assertProductionDatabaseConfigured } = await import("../src/db");
+    const { productionAdminPasswordProblem, DEFAULT_ADMIN_PASSWORD } = await import("./admin-password");
+    const prevNode = process.env.NODE_ENV;
+    const prevUrl = process.env.DATABASE_URL;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.DATABASE_URL;
+      assert.throws(() => assertProductionDatabaseConfigured(), /DATABASE_URL is required/);
+      process.env.DATABASE_URL = "postgres://example/azkhana";
+      assert.doesNotThrow(() => assertProductionDatabaseConfigured());
+      process.env.NODE_ENV = "development";
+      delete process.env.DATABASE_URL;
+      assert.doesNotThrow(() => assertProductionDatabaseConfigured());
+    } finally {
+      if (prevNode === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNode;
+      if (prevUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevUrl;
+    }
+
+    assert.equal(productionAdminPasswordProblem({}), null, "local embedded database may use the default");
+    assert.equal(productionAdminPasswordProblem({ DATABASE_URL: "", ADMIN_PASSWORD: DEFAULT_ADMIN_PASSWORD }), null);
+    const real = { DATABASE_URL: "postgres://example/azkhana" };
+    assert.match(productionAdminPasswordProblem(real) ?? "", /not set/);
+    assert.match(productionAdminPasswordProblem({ ...real, ADMIN_PASSWORD: DEFAULT_ADMIN_PASSWORD }) ?? "", /published default/);
+    assert.match(productionAdminPasswordProblem({ ...real, ADMIN_PASSWORD: "short-pass" }) ?? "", /12/);
+    assert.equal(productionAdminPasswordProblem({ ...real, ADMIN_PASSWORD: "a-real-secret-1" }), null);
+  });
+
   /* ───────── Fixtures: 2 sellers, 1 shop each, a few products ───────── */
   const [cat] = await db.insert(schema.categories).values({ slug: "clothing", nameFa: "لباس", icon: "shirt" }).returning();
   const pw = await hashPassword("x");

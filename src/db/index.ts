@@ -8,13 +8,26 @@ import * as schema from "./schema";
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 /**
+ * Production must have a real database. An empty DATABASE_URL is the embedded dev database,
+ * which has no backups and is not shared across processes.
+ */
+export function assertProductionDatabaseConfigured(): void {
+  if (process.env.NODE_ENV === "production" && !process.env.DATABASE_URL?.trim()) {
+    throw new Error(
+      "DATABASE_URL is required when NODE_ENV is production. Refusing to start on the embedded development database.",
+    );
+  }
+}
+
+/**
  * One database handle per server process.
  *  - DATABASE_URL set   → real PostgreSQL (production, staging)
- *  - DATABASE_URL empty → embedded Postgres (PGlite) in ./.data/pglite (local development)
+ *  - DATABASE_URL empty → embedded Postgres (PGlite) in ./.data/pglite (local development only)
  * Both speak the same SQL, so the schema and queries are identical.
  */
 function createDb(): Db {
-  const url = process.env.DATABASE_URL;
+  assertProductionDatabaseConfigured();
+  const url = process.env.DATABASE_URL?.trim();
   if (url) {
     // prepare:false keeps this compatible with transaction-mode poolers (PgBouncer, Supabase, Neon).
     const max = Number(process.env.PG_POOL_MAX) || 10; // use a small value (1–3) on serverless platforms
