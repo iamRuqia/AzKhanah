@@ -33,18 +33,18 @@ export async function SiteHeader() {
           <CartBadge />
           {user ? (
             <>
-              <Link href={home} className={btn("secondary", "sm", "hidden sm:inline-flex")}>
+              <Link href={home} className={btn("secondary", "sm", "max-sm:hidden")}>
                 {user.role === "admin" ? <ShieldCheck className="size-4" /> : <LayoutDashboard className="size-4" />}
                 {user.role === "admin" ? t.nav.admin : t.nav.dashboard}
               </Link>
             </>
           ) : (
             <>
-              <Link href="/login" className={btn("ghost", "sm", "hidden sm:inline-flex")}>
+              <Link href="/login" className={btn("ghost", "sm", "max-sm:hidden")}>
                 <LogIn className="size-4" />
                 {t.nav.login}
               </Link>
-              <Link href="/register" className={btn("primary", "sm", "hidden sm:inline-flex")}>
+              <Link href="/register" className={btn("primary", "sm", "max-sm:hidden")}>
                 {t.nav.startBusiness}
               </Link>
             </>

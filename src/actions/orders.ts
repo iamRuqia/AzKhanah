@@ -8,7 +8,7 @@ import type { OrderStatus } from "@/db/schema";
 import { t } from "@/i18n";
 import { requireSeller } from "@/lib/auth";
 import { fail, zodFail, type FormState } from "@/lib/form-state";
-import { rateLimit, limitByIp } from "@/lib/rate-limit";
+import { checkoutPhoneKey, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS, limitByIp, rateLimit } from "@/lib/rate-limit";
 import { placeOrders, transitionOrder } from "@/lib/orders-service";
 import { checkoutSchema, formToObject, isUuid, optionalText } from "@/lib/validation";
 
@@ -22,7 +22,7 @@ export async function checkoutAction(_prev: FormState, fd: FormData): Promise<Fo
     if (err.fieldErrors?.items) err.error = err.fieldErrors.items;
     return err;
   }
-  if (!(await rateLimit(`checkout:${parsed.data.phone}`, 8, 60 * 60_000)).ok) return fail(t.v.tooMany, fd);
+  if (!(await rateLimit(checkoutPhoneKey(parsed.data.phone), CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS)).ok) return fail(t.v.tooMany, fd);
 
   const res = await placeOrders(parsed.data);
   if (!res.ok) return fail(res.error, fd);

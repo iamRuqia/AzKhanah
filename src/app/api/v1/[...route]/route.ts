@@ -10,11 +10,11 @@ import { t } from "@/i18n";
 import { passwordMatches } from "@/lib/password";
 import { err, ok, readJson, zodErr } from "@/lib/api";
 import { toLatinDigits } from "@/lib/format";
-import { getOrderByCode, placeOrders, transitionOrder } from "@/lib/orders-service";
+import { getOrderByCode, placeOrders, sweepShop, toPublicOrder, transitionOrder } from "@/lib/orders-service";
 import { applyProductWrite } from "@/lib/product-edit";
-import { limitByIp, rateLimit } from "@/lib/rate-limit";
+import { checkoutPhoneKey, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS, limitByIp, rateLimit } from "@/lib/rate-limit";
 import { deleteImage } from "@/lib/storage";
-import { checkoutSchema, isUuid, loginSchema, parseProductBody } from "@/lib/validation";
+import { checkoutSchema, isUuid, loginSchema, mergeProductPatch, parseProductBody } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +40,7 @@ export const dynamic = "force-dynamic";
  *   GET  /api/v1/seller/products?q=&availability=available|unavailable
  *   GET  /api/v1/seller/products/:id
  *   POST /api/v1/seller/products                   { title, price, stock, images, description?, costPrice?, categoryId?, available? }
- *   PATCH /api/v1/seller/products/:id              same fields, plus stockBasis (the stock last read)
+ *   PATCH /api/v1/seller/products/:id              partial update of the same fields. Omitted fields stay, including available.
  *   POST /api/v1/seller/products/:id/availability  { available: boolean }
  *   GET  /api/v1/seller/customers?q=   ·   GET /api/v1/seller/customers/:id
  *   GET  /api/v1/seller/finance?from=YYYY-MM-DD&to=YYYY-MM-DD   (default: today; max 366 days)
@@ -124,7 +124,7 @@ export async function GET(req: Request, ctx: Ctx) {
   if (a === "orders" && b) {
     if (!(await limitByIp("api-order-lookup", 30, 10 * 60_000)).ok) return err("Too many requests", 429);
     const o = await getOrderByCode(b.toUpperCase());
-    return o ? ok({ order: o.order, items: o.items, shop: { name: o.shopName, slug: o.shopSlug } }) : err("Not found", 404);
+    return o ? ok(toPublicOrder(o)) : err("Not found", 404);
   }
 
   if (a === "me") {
@@ -139,9 +139,13 @@ export async function GET(req: Request, ctx: Ctx) {
     if ("res" in auth) return auth.res;
     const { shop } = auth;
 
-    if (b === "dashboard") return ok(await getDashboardStats(shop.id));
+    if (b === "dashboard") {
+      await sweepShop(shop.id);
+      return ok(await getDashboardStats(shop.id));
+    }
 
     if (b === "orders" && !c) {
+      await sweepShop(shop.id);
       const st = sp.get("status") as OrderStatus | null;
       if (st && !ORDER_STATUSES.includes(st)) return err("Invalid status", 422);
       const [orders, counts] = await Promise.all([listOrders(shop.id, st ?? undefined), getOrderCounts(shop.id)]);
@@ -192,6 +196,9 @@ export async function POST(req: Request, ctx: Ctx) {
     if (!(await limitByIp("api-checkout", 10, 10 * 60_000)).ok) return err("Too many requests", 429);
     const parsed = checkoutSchema.safeParse({ ...body, items: JSON.stringify(body.items ?? []) });
     if (!parsed.success) return zodErr(parsed.error);
+    if (!(await rateLimit(checkoutPhoneKey(parsed.data.phone), CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS)).ok) {
+      return err("Too many requests", 429);
+    }
     const res = await placeOrders(parsed.data);
     return res.ok ? ok({ orders: res.orders }, { status: 201 }) : err(res.error, 409);
   }
@@ -249,7 +256,26 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (a === "seller" && b === "products" && c && !d) {
     const auth = await sellerAuth();
     if ("res" in auth) return auth.res;
-    return writeProduct(auth.shop.id, body, c);
+    if (!isUuid(c)) return err(t.v.notFound, 404);
+    const current = await getMyProduct(auth.shop.id, c);
+    if (!current) return err(t.v.notFound, 404);
+    return writeProduct(
+      auth.shop.id,
+      mergeProductPatch(
+        {
+          title: current.product.title,
+          description: current.product.description,
+          price: current.product.price,
+          costPrice: current.product.costPrice,
+          stock: current.product.stock,
+          categoryId: current.product.categoryId,
+          available: current.product.available,
+          images: current.images,
+        },
+        body,
+      ),
+      c,
+    );
   }
   return err("Not found", 404);
 }

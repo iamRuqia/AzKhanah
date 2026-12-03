@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
-import { OrderPlacedEffect } from "@/components/order-client";
+import { OrderPlacedEffect, TrackingCode } from "@/components/order-client";
 import { Card, LinkButton } from "@/components/ui";
 import { t } from "@/i18n";
 import { getOrderByCode } from "@/lib/orders-service";
@@ -26,8 +26,8 @@ export default async function OrderDonePage({ searchParams }: { searchParams: Pr
         {orders.map((o) => (
           <Card key={o.order.code} className="p-5">
             <p className="text-sm text-muted">{t.cart.fromShop} <b className="text-ink">{o.shopName}</b></p>
-            <p className="mt-2 text-xs font-semibold text-faint">{t.order.saveCode}</p>
-            <p className="ltr text-start text-2xl font-black tracking-wider text-brand-800">{o.order.code}</p>
+            <p className="mt-2 text-center text-xs font-semibold text-faint">{t.order.saveCode}</p>
+            <TrackingCode code={o.order.code} />
             <div className="mt-3 flex items-center justify-between">
               <span className="font-extrabold">{fmtMoney(o.order.total)}</span>
               <Link href={`/order/${o.order.code}`} className="text-sm font-bold text-brand-700 hover:underline">{t.order.trackButton} ←</Link>

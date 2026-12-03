@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { eq, or } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { stripImageMetadata } from "./image-metadata";
 
 /**
  * Image storage with two drivers behind one interface:
@@ -55,39 +58,79 @@ async function s3Client() {
   return { c, client: new AwsClient({ accessKeyId: c.key, secretAccessKey: c.secret, region: c.region, service: "s3" }) };
 }
 
-/** Store an already-validated image and return its public URL. */
+/** The bytes were not a JPEG, PNG, or WebP we could store without their metadata. */
+export class ImageRejectedError extends Error {
+  constructor() {
+    super("IMAGE_REJECTED");
+    this.name = "ImageRejectedError";
+  }
+}
+
+/**
+ * Store an already-validated image and return its public URL.
+ * Metadata (EXIF, XMP, GPS, IPTC, comments) is removed first. Orientation is kept.
+ */
 export async function saveImage(buf: Buffer, kind: ImageKind): Promise<string> {
-  const name = `${randomUUID()}.${kind.ext}`;
+  const stripped = stripImageMetadata(buf);
+  const stored = stripped ? sniffImage(stripped) : null;
+  if (!stripped || !stored || stored.ext !== kind.ext) throw new ImageRejectedError();
+  const name = `${randomUUID()}.${stored.ext}`;
   if (useS3()) {
     const { c, client } = await s3Client();
     const res = await client.fetch(`${c.endpoint}/${c.bucket}/${name}`, {
       method: "PUT",
-      headers: { "Content-Type": kind.mime, "Cache-Control": "public, max-age=31536000, immutable" },
-      body: new Uint8Array(buf),
+      headers: { "Content-Type": stored.mime, "Cache-Control": "public, max-age=31536000, immutable" },
+      body: new Uint8Array(stripped),
     });
     if (!res.ok) throw new Error(`S3 upload failed: ${res.status}`);
     return `${c.publicUrl}/${name}`;
   }
   const dir = getUploadDir();
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), buf);
+  await writeFile(path.join(dir, name), stripped);
   return `/uploads/${name}`;
 }
 
-/** Best-effort removal of a file we stored (ignored if it is a demo/external URL). */
+/**
+ * True when any row still points at this URL. Call this after the writer's own row is gone:
+ * a file is removed only when nothing else (another product, a shop logo, an avatar, or an
+ * order snapshot) still needs it.
+ */
+export async function isImageReferenced(url: string): Promise<boolean> {
+  const { productImages, shops, users, orderItems } = schema;
+  const [images, shopRows, userRows, items] = await Promise.all([
+    db.select({ id: productImages.id }).from(productImages).where(eq(productImages.url, url)).limit(1),
+    db.select({ id: shops.id }).from(shops).where(or(eq(shops.logoUrl, url), eq(shops.coverUrl, url))).limit(1),
+    db.select({ id: users.id }).from(users).where(eq(users.avatarUrl, url)).limit(1),
+    db.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.imageUrl, url)).limit(1),
+  ]);
+  return images.length + shopRows.length + userRows.length + items.length > 0;
+}
+
+/** Best-effort removal of a file we stored. Skips demo/external URLs and any file another row still uses. */
 export async function deleteImage(url: string): Promise<void> {
   try {
     if (useS3()) {
       const { c, client } = await s3Client();
       const name = s3ObjectName(url, c.publicUrl);
       if (!name) return;
-      await client.fetch(`${c.endpoint}/${c.bucket}/${name}`, { method: "DELETE" });
+      if (await isImageReferenced(url)) {
+        console.info("deleteImage skipped; still referenced", url);
+        return;
+      }
+      const res = await client.fetch(`${c.endpoint}/${c.bucket}/${name}`, { method: "DELETE" });
+      if (!res.ok && res.status !== 404) console.error("deleteImage S3 failed", res.status, url);
       return;
     }
     const name = localUploadName(url);
-    if (name) await unlink(path.join(getUploadDir(), name));
-  } catch {
-    /* orphaned files are harmless */
+    if (!name) return;
+    if (await isImageReferenced(url)) {
+      console.info("deleteImage skipped; still referenced", url);
+      return;
+    }
+    await unlink(path.join(getUploadDir(), name));
+  } catch (e) {
+    console.error("deleteImage failed", url, e);
   }
 }
 

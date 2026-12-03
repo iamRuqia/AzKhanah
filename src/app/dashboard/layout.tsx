@@ -7,7 +7,7 @@ import { NewOrderWatcher } from "@/components/new-order-watcher";
 import { Photo } from "@/components/media";
 import { Alert } from "@/components/ui";
 import { getPendingCount } from "@/data/seller";
-import { releaseStaleOrders } from "@/lib/orders-service";
+import { sweepShop } from "@/lib/orders-service";
 import { t } from "@/i18n";
 import { requireSeller } from "@/lib/auth";
 
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, shop } = await requireSeller();
-  await releaseStaleOrders({ shopIds: [shop.id] }).catch(() => 0); // free stock held by unanswered orders
+  await sweepShop(shop.id); // free stock held by unanswered orders
   const pending = await getPendingCount(shop.id);
 
   return (

@@ -3,6 +3,7 @@
 import { addExpenseAction } from "@/actions/accounting";
 import { t } from "@/i18n";
 import { ActionForm, Field, Input, Select, SubmitButton } from "./form";
+import { JalaliDateField } from "./jalali-date-field";
 
 export function ExpenseForm({ today }: { today: string }) {
   const A = t.accounting;
@@ -21,8 +22,8 @@ export function ExpenseForm({ today }: { today: string }) {
         <Field label={A.expenseAmount} name="amount">
           <Input name="amount" inputMode="numeric" ltr />
         </Field>
-        <Field label={A.expenseDate} name="spentOn">
-          <Input name="spentOn" type="date" ltr defaultValue={today} />
+        <Field label={A.expenseDate} name="spentOn" hint={A.solarDate}>
+          <JalaliDateField name="spentOn" defaultIso={today} />
         </Field>
         <Field label={A.expenseNote} name="note" hint={A.expenseNoteHint} optional>
           <Input name="note" />

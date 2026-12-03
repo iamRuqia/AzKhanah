@@ -135,6 +135,118 @@ async function main() {
     assert.equal(sniffImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")), null);
     assert.equal(sniffImage(Buffer.from("<html><script>alert(1)</script></html>......")), null);
   });
+  await test("stored photos lose GPS and other metadata, and keep camera orientation", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { readFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { stripImageMetadata, readOrientation } = await import("../src/lib/image-metadata");
+    const { saveImage, readLocalUpload, sniffImage: sniff, ImageRejectedError } = await import("../src/lib/storage");
+
+    const segment = (marker: number, content: Buffer) => {
+      const out = Buffer.alloc(4 + content.length);
+      out[0] = 0xff;
+      out[1] = marker;
+      out.writeUInt16BE(content.length + 2, 2);
+      content.copy(out, 4);
+      return out;
+    };
+    const tiff = Buffer.alloc(26 + "GPSDATA1234".length);
+    tiff.write("II", 0, "ascii");
+    tiff.writeUInt16LE(42, 2);
+    tiff.writeUInt32LE(8, 4);
+    tiff.writeUInt16LE(1, 8);
+    tiff.writeUInt16LE(0x0112, 10);
+    tiff.writeUInt16LE(3, 12);
+    tiff.writeUInt32LE(1, 14);
+    tiff.writeUInt16LE(6, 18);
+    tiff.write("GPSDATA1234", 26, "ascii");
+    const jpeg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      segment(0xe1, Buffer.concat([Buffer.from("Exif\0\0", "ascii"), tiff])),
+      segment(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0<tiff:Orientation>6</tiff:Orientation><gps:GPSLatitude>34.5</gps:GPSLatitude>', "ascii")),
+      segment(0xfe, Buffer.from("SECRETLOC", "ascii")),
+      segment(0xe0, Buffer.from("JFIF\0\x01\x01\0\0\x01\0\x01\0\0", "ascii")),
+      Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x7f, 0xff, 0xd9]),
+    ]);
+    const stripped = stripImageMetadata(jpeg);
+    assert.ok(stripped);
+    if (!stripped) return;
+    assert.equal(sniff(stripped)?.ext, "jpg");
+    assert.equal(stripped.includes(Buffer.from("GPSDATA1234")), false);
+    assert.equal(stripped.includes(Buffer.from("GPSLatitude")), false);
+    assert.equal(stripped.includes(Buffer.from("SECRETLOC")), false);
+    assert.equal(stripped.includes(Buffer.from("JFIF")), true);
+    const exifAt = stripped.indexOf(Buffer.from("Exif\0\0", "ascii"));
+    assert.ok(exifAt >= 0);
+    assert.equal(readOrientation(stripped.subarray(exifAt + 6)), 6);
+
+    const chunk = (type: string, data: Buffer) => {
+      const out = Buffer.alloc(12 + data.length);
+      out.writeUInt32BE(data.length, 0);
+      out.write(type, 4, "ascii");
+      data.copy(out, 8);
+      return out;
+    };
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", Buffer.alloc(13)),
+      chunk("eXIf", Buffer.from("GPSDATA1234", "ascii")),
+      chunk("tEXt", Buffer.from("Comment\0SECRETLOC", "ascii")),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+    const pngOut = stripImageMetadata(png);
+    assert.ok(pngOut);
+    assert.equal(pngOut!.includes(Buffer.from("GPSDATA1234")), false);
+    assert.equal(pngOut!.includes(Buffer.from("SECRETLOC")), false);
+    assert.equal(pngOut!.includes(Buffer.from("IHDR")), true);
+    assert.equal(sniff(pngOut!)?.ext, "png");
+
+    const webpChunk = (id: string, data: Buffer) => {
+      const header = Buffer.alloc(8);
+      header.write(id, 0, 4, "ascii");
+      header.writeUInt32LE(data.length, 4);
+      return Buffer.concat([header, data, data.length & 1 ? Buffer.from([0]) : Buffer.alloc(0)]);
+    };
+    const vp8x = Buffer.alloc(10);
+    vp8x[0] = 0b00001100;
+    const exifPayload = Buffer.concat([tiff]);
+    const webpBody = Buffer.concat([webpChunk("VP8X", vp8x), webpChunk("EXIF", exifPayload), webpChunk("XMP ", Buffer.from("GPSLatitude")), webpChunk("VP8 ", Buffer.from("frame-bytes"))]);
+    const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP"), webpBody]);
+    webp.writeUInt32LE(4 + webpBody.length, 4);
+    const webpOut = stripImageMetadata(webp);
+    assert.ok(webpOut);
+    assert.equal(webpOut!.toString("ascii", 0, 4), "RIFF");
+    assert.equal(webpOut!.toString("ascii", 8, 12), "WEBP");
+    assert.equal(webpOut!.includes(Buffer.from("GPSDATA1234")), false);
+    assert.equal(webpOut!.includes(Buffer.from("GPSLatitude")), false);
+    assert.equal(webpOut!.includes(Buffer.from("frame-bytes")), true);
+    assert.equal(sniff(webpOut!)?.ext, "webp");
+    const flagAt = webpOut!.indexOf(Buffer.from("VP8X"));
+    assert.equal(webpOut![flagAt + 8] & 0b00001100, 0b00000100, "EXIF flag stays, XMP flag is cleared");
+
+    const prevDriver = process.env.STORAGE_DRIVER;
+    const prevPath = process.env.LOCAL_STORAGE_PATH;
+    process.env.STORAGE_DRIVER = "local";
+    process.env.LOCAL_STORAGE_PATH = mkdtempSync(path.join(tmpdir(), "azk-exif-"));
+    try {
+      const url = await saveImage(jpeg, { ext: "jpg", mime: "image/jpeg" });
+      const stored = await readFile(path.join(process.env.LOCAL_STORAGE_PATH, url.slice("/uploads/".length)));
+      assert.equal(stored.includes(Buffer.from("GPSDATA1234")), false);
+      assert.equal(stored.includes(Buffer.from("JFIF")), true);
+      assert.equal(await readLocalUpload(url.slice("/uploads/".length)) !== null, true);
+      const bad = Buffer.alloc(16);
+      bad[0] = 0xff;
+      bad[1] = 0xd8;
+      bad[2] = 0xff;
+      bad[3] = 0x00;
+      await assert.rejects(() => saveImage(bad, { ext: "jpg", mime: "image/jpeg" }), ImageRejectedError);
+    } finally {
+      if (prevDriver === undefined) delete process.env.STORAGE_DRIVER;
+      else process.env.STORAGE_DRIVER = prevDriver;
+      if (prevPath === undefined) delete process.env.LOCAL_STORAGE_PATH;
+      else process.env.LOCAL_STORAGE_PATH = prevPath;
+    }
+  });
   await test("Arabic letter variants normalize for consistent search", () => {
     assert.equal(normalizeText("كتاب يك"), "کتاب یک");
   });
@@ -156,7 +268,7 @@ async function main() {
     assert.equal(v.categorySchema.safeParse({ nameFa: "لباس", slug: "لباس زنانه" }).success, true);
   });
   await test("Solar Hijri conversion matches ICU's persian calendar for every day 2000–2060, and round-trips", async () => {
-    const { toJalali, toGregorian, jalaliMonthBounds, jalaliMonthOf, shiftJalaliMonth } = await import("../src/lib/jalali");
+    const { toJalali, toGregorian, jalaliMonthBounds, jalaliMonthOf, shiftJalaliMonth, isoToJalaliParts, jalaliPartsToIso } = await import("../src/lib/jalali");
     const fmt = new Intl.DateTimeFormat("en-u-ca-persian-nu-latn", { year: "numeric", month: "numeric", day: "numeric", timeZone: "UTC" });
     let checked = 0;
     for (let t = Date.UTC(2000, 0, 1); t <= Date.UTC(2060, 11, 31); t += 86_400_000) {
@@ -174,6 +286,10 @@ async function main() {
     assert.equal(jalaliMonthOf(b.from), "1405-08");
     assert.equal(jalaliMonthOf(b.to), "1405-08");
     assert.equal(shiftJalaliMonth("1405-01", -1), "1404-12");
+    const parts = isoToJalaliParts(b.from);
+    assert.ok(parts);
+    assert.equal(jalaliPartsToIso(parts![0], parts![1], parts![2]), b.from);
+    assert.equal(jalaliPartsToIso(parts![0], parts![1], 31), null);
     assert.equal(shiftJalaliMonth("1405-12", 1), "1406-01");
   });
   await test("rate limiting uses the proxy-added IP, so a faked X-Forwarded-For cannot dodge it", async () => {
@@ -202,6 +318,18 @@ async function main() {
     await db.update(schema.rateLimits).set({ resetAt: new Date(Date.now() - 1000) }).where(eq(schema.rateLimits.key, key));
     assert.equal((await rateLimit(key, 2, 60_000)).ok, true, "a finished window starts over");
     assert.equal((await db.select().from(schema.rateLimits).where(eq(schema.rateLimits.key, key)))[0].count, 1);
+  });
+  await test("checkout allows 8 orders an hour per phone, on the site and the API together", async () => {
+    const { rateLimit, checkoutPhoneKey, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS } = await import("../src/lib/rate-limit");
+    assert.equal(CHECKOUT_PHONE_LIMIT, 8);
+    const key = checkoutPhoneKey("+93790007771");
+    for (let i = 0; i < CHECKOUT_PHONE_LIMIT; i++) {
+      assert.equal((await rateLimit(key, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS)).ok, true, String(i));
+    }
+    assert.equal((await rateLimit(key, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS)).ok, false);
+    const read = async (file: string) => (await import("node:fs/promises")).readFile(file, "utf8");
+    assert.match(await read("src/app/api/v1/[...route]/route.ts"), /checkoutPhoneKey\(parsed\.data\.phone\)/);
+    assert.match(await read("src/actions/orders.ts"), /checkoutPhoneKey\(parsed\.data\.phone\)/);
   });
   await test("admin temporary passwords: 12 readable chars, no look-alikes, never repeat", async () => {
     const { makeTempPassword } = await import("../src/lib/password");
@@ -249,6 +377,37 @@ async function main() {
     const again = await createSellerAccount({ name: "سه", phone, passwordHash });
     assert.equal(again.ok, false);
     if (!again.ok) assert.equal(again.error, "phone_taken");
+  });
+
+  await test("production refuses the embedded database and the published admin password", async () => {
+    const { assertProductionDatabaseConfigured } = await import("../src/db");
+    const { productionAdminPasswordProblem, DEFAULT_ADMIN_PASSWORD } = await import("./admin-password");
+    const env = process.env as { NODE_ENV?: string; DATABASE_URL?: string };
+    const prevNode = env.NODE_ENV;
+    const prevUrl = env.DATABASE_URL;
+    try {
+      env.NODE_ENV = "production";
+      delete env.DATABASE_URL;
+      assert.throws(() => assertProductionDatabaseConfigured(), /DATABASE_URL is required/);
+      env.DATABASE_URL = "postgres://example/azkhana";
+      assert.doesNotThrow(() => assertProductionDatabaseConfigured());
+      env.NODE_ENV = "development";
+      delete env.DATABASE_URL;
+      assert.doesNotThrow(() => assertProductionDatabaseConfigured());
+    } finally {
+      if (prevNode === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = prevNode;
+      if (prevUrl === undefined) delete env.DATABASE_URL;
+      else env.DATABASE_URL = prevUrl;
+    }
+
+    assert.equal(productionAdminPasswordProblem({}), null, "local embedded database may use the default");
+    assert.equal(productionAdminPasswordProblem({ DATABASE_URL: "", ADMIN_PASSWORD: DEFAULT_ADMIN_PASSWORD }), null);
+    const real = { DATABASE_URL: "postgres://example/azkhana" };
+    assert.match(productionAdminPasswordProblem(real) ?? "", /not set/);
+    assert.match(productionAdminPasswordProblem({ ...real, ADMIN_PASSWORD: DEFAULT_ADMIN_PASSWORD }) ?? "", /published default/);
+    assert.match(productionAdminPasswordProblem({ ...real, ADMIN_PASSWORD: "short-pass" }) ?? "", /12/);
+    assert.equal(productionAdminPasswordProblem({ ...real, ADMIN_PASSWORD: "a-real-secret-1" }), null);
   });
 
   /* ───────── Fixtures: 2 sellers, 1 shop each, a few products ───────── */
@@ -455,6 +614,56 @@ async function main() {
     if (!intruder.ok) assert.equal(intruder.error, "not_found");
     assert.equal((await stock(created.id)).title, "پیراهن تازه");
   });
+  await test("a product PATCH keeps omitted fields, and a missing available does not hide it", async () => {
+    const { applyProductWrite } = await import("../src/lib/product-edit");
+    const { mergeProductPatch } = await import("../src/lib/validation");
+    const img = "/uploads/123e4567-e89b-12d3-a456-426614174001.webp";
+    const createdInput = v.parseProductBody({ title: "شال", price: 800, stock: 3, images: [img], description: "پشمی", costPrice: 200, categoryId: cat.id });
+    assert.equal(createdInput.success, true);
+    if (!createdInput.success) return;
+    assert.equal(createdInput.data.available, true, "create treats a missing available as for sale");
+    const created = await applyProductWrite({ shopId: A.s.id, data: createdInput.data });
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    await db.update(schema.products).set({ available: false }).where(eq(schema.products.id, created.id));
+
+    const current = await seller.getMyProduct(A.s.id, created.id);
+    assert.ok(current);
+    if (!current) return;
+    const parsed = v.parseProductBody(
+      mergeProductPatch(
+        {
+          title: current.product.title,
+          description: current.product.description,
+          price: current.product.price,
+          costPrice: current.product.costPrice,
+          stock: current.product.stock,
+          categoryId: current.product.categoryId,
+          available: current.product.available,
+          images: current.images,
+        },
+        { title: "شال نو" },
+      ),
+    );
+    assert.equal(parsed.success, true);
+    if (!parsed.success) return;
+    assert.equal(parsed.data.available, false);
+    assert.equal(parsed.data.description, "پشمی");
+    assert.equal(parsed.data.costPrice, 200);
+    assert.equal(parsed.data.price, 800);
+    assert.equal(parsed.data.stock, 3);
+    assert.equal(parsed.data.stockBasis, 3);
+    assert.deepEqual(parsed.data.images, [img]);
+    const saved = await applyProductWrite({ shopId: A.s.id, productId: created.id, data: parsed.data });
+    assert.equal(saved.ok, true);
+    const after = await seller.getMyProduct(A.s.id, created.id);
+    assert.equal(after!.product.title, "شال نو");
+    assert.equal(after!.product.available, false);
+    assert.equal(after!.product.description, "پشمی");
+    assert.deepEqual(after!.images, [img]);
+    const api = await (await import("node:fs/promises")).readFile("src/app/api/v1/[...route]/route.ts", "utf8");
+    assert.match(api, /mergeProductPatch\(/);
+  });
   await test("unavailable, hidden-by-admin and suspended-shop products cannot be ordered", async () => {
     const p = await prod(A.s.id, "hidden", 100, 5);
     await db.update(schema.products).set({ status: "hidden" }).where(eq(schema.products.id, p.id));
@@ -558,6 +767,242 @@ async function main() {
     assert.equal((await stock(p.id)).stock, 3, "one unit back on the shelf");
     assert.equal(await releaseStaleOrders({ shopIds: [B.s.id], force: true }), 0, "idempotent");
   });
+  await test("the pending-order TTL defaults to 48h and a too-small setting is raised to 6h", async () => {
+    const { pendingOrderTtlHours } = await import("../src/lib/orders-service");
+    const prev = process.env.PENDING_ORDER_TTL_HOURS;
+    try {
+      delete process.env.PENDING_ORDER_TTL_HOURS;
+      assert.equal(pendingOrderTtlHours(), 48);
+      process.env.PENDING_ORDER_TTL_HOURS = "1";
+      assert.equal(pendingOrderTtlHours(), 6);
+      process.env.PENDING_ORDER_TTL_HOURS = "0";
+      assert.equal(pendingOrderTtlHours(), 48);
+      process.env.PENDING_ORDER_TTL_HOURS = "36";
+      assert.equal(pendingOrderTtlHours(), 36);
+    } finally {
+      if (prev === undefined) delete process.env.PENDING_ORDER_TTL_HOURS;
+      else process.env.PENDING_ORDER_TTL_HOURS = prev;
+    }
+  });
+  await test("a non-forced sweep is throttled per shop, and one shop does not block another", async () => {
+    const { releaseStaleOrders, clearSweepThrottle } = await import("../src/lib/orders-service");
+    clearSweepThrottle();
+    const [custA] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "ت", phone: "+93791110001" }).returning();
+    const [custB] = await db.insert(schema.customers).values({ shopId: B.s.id, name: "ت", phone: "+93791110002" }).returning();
+    const pa = await prod(A.s.id, "throttle-a", 100, 4);
+    const pb = await prod(B.s.id, "throttle-b", 100, 4);
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const hold = async (shopId: string, customerId: string, phone: string, productId: string) => {
+      const [o] = await db
+        .insert(schema.orders)
+        .values({
+          code: (await import("../src/lib/ids")).newOrderCode(),
+          shopId,
+          customerId,
+          customerName: "ت",
+          customerPhone: phone,
+          deliveryCity: "کابل",
+          deliveryAddress: "شهرنو، کوچهٔ ۳",
+          subtotal: 100,
+          deliveryFee: 0,
+          total: 100,
+          createdAt: old,
+          updatedAt: old,
+        })
+        .returning();
+      await db.insert(schema.orderItems).values({ orderId: o.id, productId, title: "t", unitPrice: 100, quantity: 1 });
+      return o.id;
+    };
+    const idA = await hold(A.s.id, custA.id, custA.phone, pa.id);
+    const idB = await hold(B.s.id, custB.id, custB.phone, pb.id);
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id] }), 1);
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, idA)))[0].status, "cancelled");
+    const [againA] = await db
+      .insert(schema.orders)
+      .values({
+        code: (await import("../src/lib/ids")).newOrderCode(),
+        shopId: A.s.id,
+        customerId: custA.id,
+        customerName: "ت",
+        customerPhone: custA.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 100,
+        deliveryFee: 0,
+        total: 100,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: againA.id, productId: pa.id, title: "t", unitPrice: 100, quantity: 1 });
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id] }), 0, "shop A is inside the one-minute window");
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, againA.id)))[0].status, "pending");
+    assert.equal(await releaseStaleOrders({ shopIds: [B.s.id] }), 1, "shop B is not blocked by shop A's sweep");
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, idB)))[0].status, "cancelled");
+    assert.equal((await stock(pb.id)).stock, 5);
+    clearSweepThrottle();
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id] }), 1, "after the window, shop A is swept again");
+    assert.equal((await stock(pa.id)).stock, 6, "both of A's units came back, and not twice");
+  });
+  await test("one forced unscoped sweep drains more than one batch and leaves fresh and accepted orders", async () => {
+    const { releaseStaleOrders } = await import("../src/lib/orders-service");
+    const { newOrderCode } = await import("../src/lib/ids");
+    const pa = await prod(A.s.id, "backlog-a", 50, 10);
+    const pb = await prod(B.s.id, "backlog-b", 50, 10);
+    const [custA] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "ب", phone: "+93791110003" }).returning();
+    const [custB] = await db.insert(schema.customers).values({ shopId: B.s.id, name: "ب", phone: "+93791110004" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const insert = async (shopId: string, customerId: string, phone: string, productId: string, status: "pending" | "accepted", createdAt: Date) => {
+      const [o] = await db
+        .insert(schema.orders)
+        .values({
+          code: newOrderCode(),
+          shopId,
+          customerId,
+          customerName: "ب",
+          customerPhone: phone,
+          deliveryCity: "کابل",
+          deliveryAddress: "شهرنو، کوچهٔ ۳",
+          status,
+          subtotal: 50,
+          deliveryFee: 0,
+          total: 50,
+          createdAt,
+          updatedAt: createdAt,
+        })
+        .returning();
+      await db.insert(schema.orderItems).values({ orderId: o.id, productId, title: "b", unitPrice: 50, unitCost: 20, quantity: 1 });
+      return o.id;
+    };
+    const staleIds: string[] = [];
+    for (let i = 0; i < 60; i++) staleIds.push(await insert(A.s.id, custA.id, custA.phone, pa.id, "pending", old));
+    for (let i = 0; i < 41; i++) staleIds.push(await insert(B.s.id, custB.id, custB.phone, pb.id, "pending", old));
+    const freshId = await insert(A.s.id, custA.id, custA.phone, pa.id, "pending", new Date());
+    const acceptedId = await insert(B.s.id, custB.id, custB.phone, pb.id, "accepted", old);
+    const n = await releaseStaleOrders({ force: true });
+    assert.ok(n >= 101, `expected the backlog to drain in one run, released ${n}`);
+    const rows = await db.select().from(schema.orders).where(inArray(schema.orders.id, [...staleIds, freshId, acceptedId]));
+    assert.ok(rows.filter((r) => staleIds.includes(r.id)).every((r) => r.status === "cancelled"));
+    assert.equal(rows.find((r) => r.id === freshId)!.status, "pending");
+    assert.equal(rows.find((r) => r.id === acceptedId)!.status, "accepted");
+    assert.equal((await stock(pa.id)).stock, 10 + 60);
+    assert.equal((await stock(pb.id)).stock, 10 + 41);
+  });
+  await test("two sweeps at once restore each order's stock only once", async () => {
+    const { releaseStaleOrders } = await import("../src/lib/orders-service");
+    const { newOrderCode } = await import("../src/lib/ids");
+    const p = await prod(B.s.id, "sweep-race", 100, 3);
+    const [cust] = await db.insert(schema.customers).values({ shopId: B.s.id, name: "ر", phone: "+93791110005" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const [o] = await db
+      .insert(schema.orders)
+      .values({
+        code: newOrderCode(),
+        shopId: B.s.id,
+        customerId: cust.id,
+        customerName: "ر",
+        customerPhone: cust.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 200,
+        deliveryFee: 0,
+        total: 200,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: o.id, productId: p.id, title: "r", unitPrice: 100, quantity: 2 });
+    const [a, b] = await Promise.all([
+      releaseStaleOrders({ shopIds: [B.s.id], force: true }),
+      releaseStaleOrders({ shopIds: [B.s.id], force: true }),
+    ]);
+    assert.equal(a + b, 1);
+    assert.equal((await stock(p.id)).stock, 5, "stock is original 3 + qty 2, not + 4");
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, o.id)))[0].status, "cancelled");
+  });
+  await test("the cron route rejects a missing or wrong secret and releases stock with the right one", async () => {
+    const { GET, POST } = await import("../src/app/api/cron/release-stale/route");
+    const { newOrderCode } = await import("../src/lib/ids");
+    const prev = process.env.CRON_SECRET;
+    const p = await prod(A.s.id, "cron-stock", 80, 2);
+    const [cust] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "ک", phone: "+93791110006" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const [o] = await db
+      .insert(schema.orders)
+      .values({
+        code: newOrderCode(),
+        shopId: A.s.id,
+        customerId: cust.id,
+        customerName: "ک",
+        customerPhone: cust.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 80,
+        deliveryFee: 0,
+        total: 80,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: o.id, productId: p.id, title: "c", unitPrice: 80, quantity: 1 });
+    const call = (method: "GET" | "POST", secret: string | null, header?: string) => {
+      const headers = header === undefined ? undefined : { authorization: header };
+      const req = new Request("http://local/api/cron/release-stale", { method, headers });
+      return method === "GET" ? GET(req) : POST(req);
+    };
+    try {
+      delete process.env.CRON_SECRET;
+      assert.equal((await call("GET", null)).status, 503);
+      process.env.CRON_SECRET = "cron-test-secret";
+      assert.equal((await call("GET", "cron-test-secret")).status, 401);
+      assert.equal((await call("POST", "cron-test-secret", "Bearer wrong-secret")).status, 401);
+      assert.equal((await call("GET", "cron-test-secret", "Bearer cron-test-secret-long")).status, 401);
+      const res = await call("POST", "cron-test-secret", "Bearer cron-test-secret");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.ok(body.data.released >= 1);
+      assert.equal((await stock(p.id)).stock, 3);
+      assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, o.id)))[0].status, "cancelled");
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prev;
+    }
+  });
+  await test("opening the seller order list sweeps that shop's expired order", async () => {
+    const { sweepShop, clearSweepThrottle } = await import("../src/lib/orders-service");
+    const { newOrderCode } = await import("../src/lib/ids");
+    clearSweepThrottle();
+    const p = await prod(A.s.id, "api-sweep", 70, 1);
+    const [cust] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "س", phone: "+93791110007" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const [o] = await db
+      .insert(schema.orders)
+      .values({
+        code: newOrderCode(),
+        shopId: A.s.id,
+        customerId: cust.id,
+        customerName: "س",
+        customerPhone: cust.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 70,
+        deliveryFee: 0,
+        total: 70,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: o.id, productId: p.id, title: "s", unitPrice: 70, quantity: 1 });
+    assert.equal(await sweepShop(A.s.id), 1);
+    const listed = await seller.listOrders(A.s.id);
+    assert.equal(listed.find((row) => row.id === o.id)?.status, "cancelled");
+    assert.equal((await stock(p.id)).stock, 2);
+    const api = await (await import("node:fs/promises")).readFile("src/app/api/v1/[...route]/route.ts", "utf8");
+    assert.match(api, /await sweepShop\(shop\.id\)/);
+    const layout = await (await import("node:fs/promises")).readFile("src/app/dashboard/layout.tsx", "utf8");
+    assert.match(layout, /sweepShop\(shop\.id\)/);
+  });
   await test("a stale order holding the LAST item no longer blocks a new buyer", async () => {
     const p = await prod(B.s.id, "last-unit", 100, 1);
     const first = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000041" }));
@@ -571,6 +1016,33 @@ async function main() {
     const third = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000043" }));
     assert.ok(third.ok, "stale hold released, new buyer succeeds");
     assert.equal((await stock(p.id)).stock, 0);
+  });
+  await test("the public order view hides the seller's cost and internal ids", async () => {
+    const { toPublicOrder } = await import("../src/lib/orders-service");
+    const r = await placeOrders(checkout([{ productId: pA1.id, quantity: 1 }], { phone: "0790000077", note: "نزدیک مسجد" }));
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    const full = await getOrderByCode(r.orders[0].code);
+    assert.ok(full);
+    if (!full) return;
+    assert.equal(full.items[0].unitCost, 600, "the seller record still stores cost");
+    const pub = toPublicOrder(full);
+    assert.equal(pub.order.code, r.orders[0].code);
+    assert.equal(pub.order.customerName, "مشتری");
+    assert.equal(pub.order.note, "نزدیک مسجد");
+    assert.equal(pub.order.subtotal, 1000);
+    assert.equal(pub.items[0].title, "A1");
+    assert.equal(pub.items[0].unitPrice, 1000);
+    assert.equal(pub.items[0].quantity, 1);
+    assert.equal("unitCost" in pub.items[0], false);
+    assert.equal("productId" in pub.items[0], false);
+    assert.equal("id" in pub.items[0], false);
+    assert.equal(typeof pub.order.customerPhone, "string");
+    for (const key of ["id", "customerId", "shopId"] as const) assert.equal(key in pub.order, false, key);
+    assert.equal(pub.shop.slug, "shop-a");
+    assert.ok("whatsapp" in pub.shop && "phone" in pub.shop);
+    const api = await (await import("node:fs/promises")).readFile("src/app/api/v1/[...route]/route.ts", "utf8");
+    assert.match(api, /ok\(toPublicOrder\(o\)\)/);
   });
   await test("tracking codes: malformed or unknown codes return nothing", async () => {
     assert.equal(await getOrderByCode("AK-AAAAAAAAAA"), null);
@@ -702,6 +1174,54 @@ async function main() {
     assert.equal((await stock(p.id)).viewCount, 1, "same visitor does not inflate popular");
     assert.equal(await recordProductView(p.id, browser, "203.0.113.9"), true);
     assert.equal((await stock(p.id)).viewCount, 2);
+  });
+  await test("a stored image is kept while any product, shop, avatar, or order still uses it", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { saveImage, deleteImage, readLocalUpload } = await import("../src/lib/storage");
+    const prevDriver = process.env.STORAGE_DRIVER;
+    const prevPath = process.env.LOCAL_STORAGE_PATH;
+    process.env.STORAGE_DRIVER = "local";
+    process.env.LOCAL_STORAGE_PATH = mkdtempSync(path.join(tmpdir(), "azk-img-"));
+    try {
+      const jpeg = Buffer.from([
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+      ]);
+      const url = await saveImage(jpeg, { ext: "jpg", mime: "image/jpeg" });
+      const name = url.slice("/uploads/".length);
+      const owned = await prod(B.s.id, "photo-owner", 100, 1);
+      await db.insert(schema.productImages).values({ productId: owned.id, url, position: 0 });
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "another seller's product still uses the file");
+
+      await db.delete(schema.productImages).where(eq(schema.productImages.url, url));
+      await db.update(schema.shops).set({ logoUrl: url }).where(eq(schema.shops.id, A.s.id));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "shop logo still uses the file");
+
+      await db.update(schema.shops).set({ logoUrl: null, coverUrl: url }).where(eq(schema.shops.id, A.s.id));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "shop cover still uses the file");
+
+      await db.update(schema.shops).set({ coverUrl: null }).where(eq(schema.shops.id, A.s.id));
+      await db.update(schema.users).set({ avatarUrl: url }).where(eq(schema.users.id, A.u.id));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "avatar still uses the file");
+
+      await db.update(schema.users).set({ avatarUrl: null }).where(eq(schema.users.id, A.u.id));
+      await db.update(schema.orderItems).set({ imageUrl: url }).where(eq(schema.orderItems.orderId, orderA));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "an order snapshot still uses the file");
+
+      await db.update(schema.orderItems).set({ imageUrl: null }).where(eq(schema.orderItems.imageUrl, url));
+      await deleteImage(url);
+      assert.equal(await readLocalUpload(name), null, "unreferenced file is removed");
+    } finally {
+      if (prevDriver === undefined) delete process.env.STORAGE_DRIVER;
+      else process.env.STORAGE_DRIVER = prevDriver;
+      if (prevPath === undefined) delete process.env.LOCAL_STORAGE_PATH;
+      else process.env.LOCAL_STORAGE_PATH = prevPath;
+    }
   });
   await test("deleting a product keeps order history intact", async () => {
     const p = await prod(B.s.id, "to-delete", 100, 5);

@@ -6,6 +6,7 @@ import { db, schema } from "../src/db";
 import { hashPassword } from "../src/lib/password";
 import { normalizePhone } from "../src/lib/phone";
 import { newOrderCode } from "../src/lib/ids";
+import { productionAdminPasswordProblem } from "./admin-password";
 
 const withDemo = process.argv.includes("--demo");
 
@@ -13,6 +14,16 @@ const withDemo = process.argv.includes("--demo");
 if (withDemo && process.env.DATABASE_URL && process.env.ALLOW_DEMO_SEED !== "1") {
   console.error("✘ Refusing to seed DEMO data: DATABASE_URL points at a real PostgreSQL server.");
   console.error("  If you really want demo data there (e.g. a throwaway staging DB), re-run with ALLOW_DEMO_SEED=1.");
+  process.exit(1);
+}
+
+const adminPasswordProblem = productionAdminPasswordProblem({
+  DATABASE_URL: process.env.DATABASE_URL,
+  ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+});
+if (adminPasswordProblem) {
+  console.error(`✘ ${adminPasswordProblem}`);
+  console.error("  Set ADMIN_PASSWORD to a unique password of at least 12 characters, then run db:seed again.");
   process.exit(1);
 }
 
@@ -39,6 +50,7 @@ async function seedCore() {
   console.log(`✔ ${CATEGORIES.length} categories`);
 
   const phone = normalizePhone(process.env.ADMIN_PHONE || "0700000000")!;
+  // Reaching this line with a real DATABASE_URL means productionAdminPasswordProblem already passed.
   const password = process.env.ADMIN_PASSWORD || "ChangeMe-Admin-123";
   const [existing] = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
   if (!existing) {

@@ -36,8 +36,8 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 | `npm run dev`          | Applies pending migrations, then starts Next.js |
 | `npm run build` / `start` | Production build / server |
 | `npm run typecheck`    | TypeScript check |
-| `npm test`             | 47 automated tests (isolated temporary database, PGlite) |
-| `npm run test:pg`      | Same 47 tests through the real `postgres` driver — requires an **empty** `TEST_DATABASE_URL` (see below) |
+| `npm test`             | 59 automated tests (isolated temporary database, PGlite) |
+| `npm run test:pg`      | Same 59 tests through the real `postgres` driver — requires an **empty** `TEST_DATABASE_URL` (see below) |
 | `npm run db:generate`  | Generate a new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate`   | Apply migrations to the configured database |
 | `npm run db:seed`      | Categories + admin (idempotent). `db:seed:demo` adds demo data |
@@ -153,6 +153,8 @@ Neon's **pooled** connection with `PG_POOL_MAX=3`. Notes:
 - Neon's URLs include `channel_binding=require`; the driver accepts them unchanged.
 - Setting `DATABASE_URL` in `.env.local` makes `npm run dev` migrate and use *that* database. Keep production credentials out of `.env.local`; use a separate Neon branch for development.
 - `db:seed:demo` refuses to run when `DATABASE_URL` is set (override: `ALLOW_DEMO_SEED=1`, staging only). `db:reset` always refuses.
+- `db:seed` refuses to run when `DATABASE_URL` is set and `ADMIN_PASSWORD` is missing, shorter than 12 characters, or still `ChangeMe-Admin-123`. That default is only for the embedded dev database.
+- With `NODE_ENV=production`, the app throws on startup if `DATABASE_URL` is empty. It does not fall back to the embedded database.
 - The CLI (`npx neonctl …`) can create/claim projects and print connection strings, so none of this needs the web console.
 
 ### Option A — Vercel + managed Postgres + R2 (recommended to start)
@@ -195,6 +197,15 @@ npm start            # put Caddy/Nginx in front for HTTPS; run with pm2/systemd
 
 > **Rate limiting is stored in Postgres** (`rate_limits`). Every instance shares the same counts, including short-lived serverless instances that use the same `DATABASE_URL`.
 
+### Stale pending orders (stock release)
+
+An unanswered order is cancelled after `PENDING_ORDER_TTL_HOURS` (default **48**, minimum **6**) and its reserved stock goes back on the shelf. The same state machine as a seller cancel is used. The sweep also runs at checkout and when a seller opens the web dashboard or `GET /api/v1/seller/dashboard` and `GET /api/v1/seller/orders` (once a minute **per shop**).
+
+A scheduler is **not** turned on in this repo (no `vercel.json`, no installed crontab). When you choose a host, use one of these:
+
+- **HTTP:** `GET` or `POST /api/cron/release-stale` with `Authorization: Bearer $CRON_SECRET`. If `CRON_SECRET` is unset the route returns 503. On Vercel Hobby, cron runs at most daily; a 15-minute interval needs a plan that allows it, or an external pinger. Add the schedule in the host's dashboard — do not commit it until that decision is made.
+- **VPS / cPanel:** `npm run orders:release-stale` (or `npx tsx scripts/release-stale-orders.ts`) from the app directory, with `DATABASE_URL` set. Example, not installed by the app: `*/15 * * * * cd /home/USER/az-khana && /usr/bin/npx tsx scripts/release-stale-orders.ts >> logs/cron.log 2>&1`
+
 ---
 
 ## API for the Flutter app
@@ -211,7 +222,7 @@ API share one code path (`src/lib/orders-service.ts`, `src/lib/product-edit.ts`,
 | `GET /products/:id` | – | Product detail with images, shop, delivery info |
 | `GET /shops?q` · `GET /shops/:slug` | – | Shops; a shop with its products |
 | `POST /orders` | – | `{ name, phone, city, address, note?, items:[{productId, quantity}] }` → one order per shop |
-| `GET /orders/:code` | – | Order status by tracking code |
+| `GET /orders/:code` | – | Order status by tracking code. Customer fields only: no cost price and no internal ids. Shop name, slug, WhatsApp and phone are included. |
 | `POST /auth/login` | – | `{ phone, password }` → `{ token, expiresAt, user }` |
 | `GET /me` | Bearer | Current user and shop |
 
@@ -226,18 +237,18 @@ Authenticated calls use `Authorization: Bearer <token>`; POST bodies must be `ap
 | `POST /seller/orders/:id/status` | `{ status, reason? }` — enforces the workflow, restocks on reject/cancel |
 | `GET /seller/products?q&availability` · `GET /seller/products/:id` | Own products |
 | `POST /seller/products` | Create. `{ title, price, stock, images[], description?, costPrice?, categoryId?, available? }` |
-| `PATCH /seller/products/:id` | Edit. Same fields, plus `stockBasis` (the stock last read). The image array replaces the old list. |
+| `PATCH /seller/products/:id` | Partial edit. Omitted fields stay as they are (`available` is not turned off). Send `stockBasis` (the stock last read) when changing stock; if you omit it, the current stock is used. Send `images` only when replacing the list. |
 | `POST /seller/products/:id/availability` | `{ available: boolean }` |
 | `GET /seller/customers?q` · `GET /seller/customers/:id` | Customers with spending and history |
 | `GET /seller/finance?from&to` | Income, cost of goods, expenses, profit for a date range (≤ 366 days) |
 
-Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). Send the returned URL in `images` when creating or editing a product. `stockBasis` on edit is the stock from `GET /seller/products/:id`; send the same number back to leave stock unchanged.
+Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). The server strips EXIF, XMP, IPTC, and GPS before saving (camera orientation is kept; no extra image library). Send the returned URL in `images` when creating or editing a product. `stockBasis` on edit is the stock from `GET /seller/products/:id`; send the same number back to leave stock unchanged.
 
 ---
 
 ## Tests and verification
 
-`npm test` runs 47 tests against a throwaway database: input normalization (Persian digits, phone formats),
+`npm test` runs 59 tests against a throwaway database: input normalization (Persian digits, phone formats),
 upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
 product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored, creating and editing a product on the seller's own shop, rate limits stored in the database.
 
@@ -245,7 +256,7 @@ product edits that must not erase reserved stock, the order state machine, resto
 
 1. In Neon (or your host), create a **new empty branch** — not the branch you use for `npm run dev`.
 2. Copy its connection string into `.env.local` as `TEST_DATABASE_URL=` (use the **direct/unpooled** URL if Neon gives you two).
-3. Run `npm run test:pg` — preflight must print `Scratch database is empty`, then all 47 tests should pass.
+3. Run `npm run test:pg` — preflight must print `Scratch database is empty`, then all 59 tests should pass.
 4. Delete the branch when finished, or keep it only for CI. If tests fail because tables already exist, run `TEST_ALLOW_WIPE=1 npm run test:pg:wipe` (only on `TEST_DATABASE_URL`, never on dev).
 
 What has been verified, and what has not:

@@ -56,6 +56,29 @@ export function toGregorian(jy: number, jm: number, jd: number): [number, number
 const pad = (n: number) => String(n).padStart(2, "0");
 const iso = ([y, m, d]: [number, number, number]) => `${y}-${pad(m)}-${pad(d)}`;
 
+/** Gregorian ISO day → Solar Hijri [year, month, day], or null when the string is not a date. */
+export function isoToJalaliParts(isoDay: string): [number, number, number] | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) return null;
+  const [y, m, d] = isoDay.split("-").map(Number);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return toJalali(y, m, d);
+}
+
+/** Solar Hijri parts → Gregorian ISO day, or null when that day does not exist (for example 31 in a 30-day month). */
+export function jalaliPartsToIso(jy: number, jm: number, jd: number): string | null {
+  if (!Number.isInteger(jy) || !Number.isInteger(jm) || !Number.isInteger(jd)) return null;
+  if (jm < 1 || jm > 12 || jd < 1 || jd > 31) return null;
+  const g = toGregorian(jy, jm, jd);
+  const back = toJalali(g[0], g[1], g[2]);
+  if (back[0] !== jy || back[1] !== jm || back[2] !== jd) return null;
+  return iso(g);
+}
+
+export function jalaliMonthLength(jy: number, jm: number): number {
+  for (let day = 31; day >= 29; day--) if (jalaliPartsToIso(jy, jm, day)) return day;
+  return 29;
+}
+
 export const isJalaliMonth = (v: unknown): v is string => typeof v === "string" && /^1[34]\d{2}-(0[1-9]|1[0-2])$/.test(v);
 
 /** The Hijri month ("1405-08") that contains a Gregorian ISO day. */

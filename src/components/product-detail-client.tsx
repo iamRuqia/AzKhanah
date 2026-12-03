@@ -85,7 +85,7 @@ export function BuyBox({ item }: { item: Omit<CartItem, "qty"> }) {
           }}
         >
           <ShoppingBag className="size-5" />
-          {disabled ? t.market.unavailable : t.cart.checkout}
+          {disabled ? t.market.unavailable : t.market.buy}
         </Button>
         <AddToCartButton item={item} qty={qty} size="lg" className="!bg-brand-50 !text-brand-800 hover:!bg-brand-100" />
       </div>

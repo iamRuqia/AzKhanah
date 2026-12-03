@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { History } from "lucide-react";
+import { Check, Copy, History } from "lucide-react";
 import { trackOrderAction } from "@/actions/track";
 import { t } from "@/i18n";
 import { useCart } from "./cart";
 import { ActionForm, Field, Input, SubmitButton } from "./form";
-import { Card } from "./ui";
+import { btn, Card } from "./ui";
 
 const KEY = "azk-orders-v1";
 
@@ -18,6 +18,37 @@ function readCodes(): string[] {
   } catch {
     return [];
   }
+}
+
+/** Tracking code, centred, with a button that copies it. The code reads left to right. */
+export function TrackingCode({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = code;
+      ta.setAttribute("readonly", "");
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+  return (
+    <div className="mt-2 flex flex-col items-center gap-2 text-center">
+      <p dir="ltr" className="text-2xl font-black tracking-wider text-brand-800">
+        {code}
+      </p>
+      <button type="button" onClick={copy} className={btn("outline", "sm")}>
+        {copied ? <Check className="size-4 text-brand-600" /> : <Copy className="size-4" />}
+        {copied ? t.common.copied : t.order.copyCode}
+      </button>
+    </div>
+  );
 }
 
 /** Runs once on the "order placed" page: empties the cart and remembers the tracking codes on this device. */
