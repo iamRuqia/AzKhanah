@@ -10,7 +10,7 @@ import { t } from "@/i18n";
 import { passwordMatches } from "@/lib/password";
 import { err, ok, readJson, zodErr } from "@/lib/api";
 import { toLatinDigits } from "@/lib/format";
-import { getOrderByCode, placeOrders, transitionOrder } from "@/lib/orders-service";
+import { getOrderByCode, placeOrders, sweepShop, transitionOrder } from "@/lib/orders-service";
 import { applyProductWrite } from "@/lib/product-edit";
 import { limitByIp, rateLimit } from "@/lib/rate-limit";
 import { deleteImage } from "@/lib/storage";
@@ -139,9 +139,13 @@ export async function GET(req: Request, ctx: Ctx) {
     if ("res" in auth) return auth.res;
     const { shop } = auth;
 
-    if (b === "dashboard") return ok(await getDashboardStats(shop.id));
+    if (b === "dashboard") {
+      await sweepShop(shop.id);
+      return ok(await getDashboardStats(shop.id));
+    }
 
     if (b === "orders" && !c) {
+      await sweepShop(shop.id);
       const st = sp.get("status") as OrderStatus | null;
       if (st && !ORDER_STATUSES.includes(st)) return err("Invalid status", 422);
       const [orders, counts] = await Promise.all([listOrders(shop.id, st ?? undefined), getOrderCounts(shop.id)]);

@@ -558,6 +558,242 @@ async function main() {
     assert.equal((await stock(p.id)).stock, 3, "one unit back on the shelf");
     assert.equal(await releaseStaleOrders({ shopIds: [B.s.id], force: true }), 0, "idempotent");
   });
+  await test("the pending-order TTL defaults to 48h and a too-small setting is raised to 6h", async () => {
+    const { pendingOrderTtlHours } = await import("../src/lib/orders-service");
+    const prev = process.env.PENDING_ORDER_TTL_HOURS;
+    try {
+      delete process.env.PENDING_ORDER_TTL_HOURS;
+      assert.equal(pendingOrderTtlHours(), 48);
+      process.env.PENDING_ORDER_TTL_HOURS = "1";
+      assert.equal(pendingOrderTtlHours(), 6);
+      process.env.PENDING_ORDER_TTL_HOURS = "0";
+      assert.equal(pendingOrderTtlHours(), 48);
+      process.env.PENDING_ORDER_TTL_HOURS = "36";
+      assert.equal(pendingOrderTtlHours(), 36);
+    } finally {
+      if (prev === undefined) delete process.env.PENDING_ORDER_TTL_HOURS;
+      else process.env.PENDING_ORDER_TTL_HOURS = prev;
+    }
+  });
+  await test("a non-forced sweep is throttled per shop, and one shop does not block another", async () => {
+    const { releaseStaleOrders, clearSweepThrottle } = await import("../src/lib/orders-service");
+    clearSweepThrottle();
+    const [custA] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "ت", phone: "+93791110001" }).returning();
+    const [custB] = await db.insert(schema.customers).values({ shopId: B.s.id, name: "ت", phone: "+93791110002" }).returning();
+    const pa = await prod(A.s.id, "throttle-a", 100, 4);
+    const pb = await prod(B.s.id, "throttle-b", 100, 4);
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const hold = async (shopId: string, customerId: string, phone: string, productId: string) => {
+      const [o] = await db
+        .insert(schema.orders)
+        .values({
+          code: (await import("../src/lib/ids")).newOrderCode(),
+          shopId,
+          customerId,
+          customerName: "ت",
+          customerPhone: phone,
+          deliveryCity: "کابل",
+          deliveryAddress: "شهرنو، کوچهٔ ۳",
+          subtotal: 100,
+          deliveryFee: 0,
+          total: 100,
+          createdAt: old,
+          updatedAt: old,
+        })
+        .returning();
+      await db.insert(schema.orderItems).values({ orderId: o.id, productId, title: "t", unitPrice: 100, quantity: 1 });
+      return o.id;
+    };
+    const idA = await hold(A.s.id, custA.id, custA.phone, pa.id);
+    const idB = await hold(B.s.id, custB.id, custB.phone, pb.id);
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id] }), 1);
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, idA)))[0].status, "cancelled");
+    const [againA] = await db
+      .insert(schema.orders)
+      .values({
+        code: (await import("../src/lib/ids")).newOrderCode(),
+        shopId: A.s.id,
+        customerId: custA.id,
+        customerName: "ت",
+        customerPhone: custA.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 100,
+        deliveryFee: 0,
+        total: 100,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: againA.id, productId: pa.id, title: "t", unitPrice: 100, quantity: 1 });
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id] }), 0, "shop A is inside the one-minute window");
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, againA.id)))[0].status, "pending");
+    assert.equal(await releaseStaleOrders({ shopIds: [B.s.id] }), 1, "shop B is not blocked by shop A's sweep");
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, idB)))[0].status, "cancelled");
+    assert.equal((await stock(pb.id)).stock, 5);
+    clearSweepThrottle();
+    assert.equal(await releaseStaleOrders({ shopIds: [A.s.id] }), 1, "after the window, shop A is swept again");
+    assert.equal((await stock(pa.id)).stock, 6, "both of A's units came back, and not twice");
+  });
+  await test("one forced unscoped sweep drains more than one batch and leaves fresh and accepted orders", async () => {
+    const { releaseStaleOrders } = await import("../src/lib/orders-service");
+    const { newOrderCode } = await import("../src/lib/ids");
+    const pa = await prod(A.s.id, "backlog-a", 50, 10);
+    const pb = await prod(B.s.id, "backlog-b", 50, 10);
+    const [custA] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "ب", phone: "+93791110003" }).returning();
+    const [custB] = await db.insert(schema.customers).values({ shopId: B.s.id, name: "ب", phone: "+93791110004" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const insert = async (shopId: string, customerId: string, phone: string, productId: string, status: "pending" | "accepted", createdAt: Date) => {
+      const [o] = await db
+        .insert(schema.orders)
+        .values({
+          code: newOrderCode(),
+          shopId,
+          customerId,
+          customerName: "ب",
+          customerPhone: phone,
+          deliveryCity: "کابل",
+          deliveryAddress: "شهرنو، کوچهٔ ۳",
+          status,
+          subtotal: 50,
+          deliveryFee: 0,
+          total: 50,
+          createdAt,
+          updatedAt: createdAt,
+        })
+        .returning();
+      await db.insert(schema.orderItems).values({ orderId: o.id, productId, title: "b", unitPrice: 50, unitCost: 20, quantity: 1 });
+      return o.id;
+    };
+    const staleIds: string[] = [];
+    for (let i = 0; i < 60; i++) staleIds.push(await insert(A.s.id, custA.id, custA.phone, pa.id, "pending", old));
+    for (let i = 0; i < 41; i++) staleIds.push(await insert(B.s.id, custB.id, custB.phone, pb.id, "pending", old));
+    const freshId = await insert(A.s.id, custA.id, custA.phone, pa.id, "pending", new Date());
+    const acceptedId = await insert(B.s.id, custB.id, custB.phone, pb.id, "accepted", old);
+    const n = await releaseStaleOrders({ force: true });
+    assert.ok(n >= 101, `expected the backlog to drain in one run, released ${n}`);
+    const rows = await db.select().from(schema.orders).where(inArray(schema.orders.id, [...staleIds, freshId, acceptedId]));
+    assert.ok(rows.filter((r) => staleIds.includes(r.id)).every((r) => r.status === "cancelled"));
+    assert.equal(rows.find((r) => r.id === freshId)!.status, "pending");
+    assert.equal(rows.find((r) => r.id === acceptedId)!.status, "accepted");
+    assert.equal((await stock(pa.id)).stock, 10 + 60);
+    assert.equal((await stock(pb.id)).stock, 10 + 41);
+  });
+  await test("two sweeps at once restore each order's stock only once", async () => {
+    const { releaseStaleOrders } = await import("../src/lib/orders-service");
+    const { newOrderCode } = await import("../src/lib/ids");
+    const p = await prod(B.s.id, "sweep-race", 100, 3);
+    const [cust] = await db.insert(schema.customers).values({ shopId: B.s.id, name: "ر", phone: "+93791110005" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const [o] = await db
+      .insert(schema.orders)
+      .values({
+        code: newOrderCode(),
+        shopId: B.s.id,
+        customerId: cust.id,
+        customerName: "ر",
+        customerPhone: cust.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 200,
+        deliveryFee: 0,
+        total: 200,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: o.id, productId: p.id, title: "r", unitPrice: 100, quantity: 2 });
+    const [a, b] = await Promise.all([
+      releaseStaleOrders({ shopIds: [B.s.id], force: true }),
+      releaseStaleOrders({ shopIds: [B.s.id], force: true }),
+    ]);
+    assert.equal(a + b, 1);
+    assert.equal((await stock(p.id)).stock, 5, "stock is original 3 + qty 2, not + 4");
+    assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, o.id)))[0].status, "cancelled");
+  });
+  await test("the cron route rejects a missing or wrong secret and releases stock with the right one", async () => {
+    const { GET, POST } = await import("../src/app/api/cron/release-stale/route");
+    const { newOrderCode } = await import("../src/lib/ids");
+    const prev = process.env.CRON_SECRET;
+    const p = await prod(A.s.id, "cron-stock", 80, 2);
+    const [cust] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "ک", phone: "+93791110006" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const [o] = await db
+      .insert(schema.orders)
+      .values({
+        code: newOrderCode(),
+        shopId: A.s.id,
+        customerId: cust.id,
+        customerName: "ک",
+        customerPhone: cust.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 80,
+        deliveryFee: 0,
+        total: 80,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: o.id, productId: p.id, title: "c", unitPrice: 80, quantity: 1 });
+    const call = (method: "GET" | "POST", secret: string | null, header?: string) => {
+      const headers = header === undefined ? undefined : { authorization: header };
+      const req = new Request("http://local/api/cron/release-stale", { method, headers });
+      return method === "GET" ? GET(req) : POST(req);
+    };
+    try {
+      delete process.env.CRON_SECRET;
+      assert.equal((await call("GET", null)).status, 503);
+      process.env.CRON_SECRET = "cron-test-secret";
+      assert.equal((await call("GET", "cron-test-secret")).status, 401);
+      assert.equal((await call("POST", "cron-test-secret", "Bearer wrong-secret")).status, 401);
+      assert.equal((await call("GET", "cron-test-secret", "Bearer cron-test-secret-long")).status, 401);
+      const res = await call("POST", "cron-test-secret", "Bearer cron-test-secret");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.ok(body.data.released >= 1);
+      assert.equal((await stock(p.id)).stock, 3);
+      assert.equal((await db.select().from(schema.orders).where(eq(schema.orders.id, o.id)))[0].status, "cancelled");
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prev;
+    }
+  });
+  await test("opening the seller order list sweeps that shop's expired order", async () => {
+    const { sweepShop, clearSweepThrottle } = await import("../src/lib/orders-service");
+    const { newOrderCode } = await import("../src/lib/ids");
+    clearSweepThrottle();
+    const p = await prod(A.s.id, "api-sweep", 70, 1);
+    const [cust] = await db.insert(schema.customers).values({ shopId: A.s.id, name: "س", phone: "+93791110007" }).returning();
+    const old = new Date(Date.now() - 72 * 3_600_000);
+    const [o] = await db
+      .insert(schema.orders)
+      .values({
+        code: newOrderCode(),
+        shopId: A.s.id,
+        customerId: cust.id,
+        customerName: "س",
+        customerPhone: cust.phone,
+        deliveryCity: "کابل",
+        deliveryAddress: "شهرنو، کوچهٔ ۳",
+        subtotal: 70,
+        deliveryFee: 0,
+        total: 70,
+        createdAt: old,
+        updatedAt: old,
+      })
+      .returning();
+    await db.insert(schema.orderItems).values({ orderId: o.id, productId: p.id, title: "s", unitPrice: 70, quantity: 1 });
+    assert.equal(await sweepShop(A.s.id), 1);
+    const listed = await seller.listOrders(A.s.id);
+    assert.equal(listed.find((row) => row.id === o.id)?.status, "cancelled");
+    assert.equal((await stock(p.id)).stock, 2);
+    const api = await (await import("node:fs/promises")).readFile("src/app/api/v1/[...route]/route.ts", "utf8");
+    assert.match(api, /await sweepShop\(shop\.id\)/);
+    const layout = await (await import("node:fs/promises")).readFile("src/app/dashboard/layout.tsx", "utf8");
+    assert.match(layout, /sweepShop\(shop\.id\)/);
+  });
   await test("a stale order holding the LAST item no longer blocks a new buyer", async () => {
     const p = await prod(B.s.id, "last-unit", 100, 1);
     const first = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000041" }));

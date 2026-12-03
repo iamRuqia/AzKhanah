@@ -195,6 +195,15 @@ npm start            # put Caddy/Nginx in front for HTTPS; run with pm2/systemd
 
 > **Rate limiting is stored in Postgres** (`rate_limits`). Every instance shares the same counts, including short-lived serverless instances that use the same `DATABASE_URL`.
 
+### Stale pending orders (stock release)
+
+An unanswered order is cancelled after `PENDING_ORDER_TTL_HOURS` (default **48**, minimum **6**) and its reserved stock goes back on the shelf. The same state machine as a seller cancel is used. The sweep also runs at checkout and when a seller opens the web dashboard or `GET /api/v1/seller/dashboard` and `GET /api/v1/seller/orders` (once a minute **per shop**).
+
+A scheduler is **not** turned on in this repo (no `vercel.json`, no installed crontab). When you choose a host, use one of these:
+
+- **HTTP:** `GET` or `POST /api/cron/release-stale` with `Authorization: Bearer $CRON_SECRET`. If `CRON_SECRET` is unset the route returns 503. On Vercel Hobby, cron runs at most daily; a 15-minute interval needs a plan that allows it, or an external pinger. Add the schedule in the host's dashboard — do not commit it until that decision is made.
+- **VPS / cPanel:** `npm run orders:release-stale` (or `npx tsx scripts/release-stale-orders.ts`) from the app directory, with `DATABASE_URL` set. Example, not installed by the app: `*/15 * * * * cd /home/USER/az-khana && /usr/bin/npx tsx scripts/release-stale-orders.ts >> logs/cron.log 2>&1`
+
 ---
 
 ## API for the Flutter app

@@ -16,7 +16,8 @@
     "test": "tsx scripts/smoke-test.ts",
     "test:pg": "tsx scripts/preflight-pg-test.ts && tsx scripts/smoke-test.ts",
     "test:pg:wipe": "tsx scripts/wipe-scratch-pg.ts",
-    "db:reset": "tsx scripts/reset-dev-db.ts && tsx scripts/migrate.ts && tsx scripts/seed.ts --demo"
+    "db:reset": "tsx scripts/reset-dev-db.ts && tsx scripts/migrate.ts && tsx scripts/seed.ts --demo",
+    "orders:release-stale": "tsx scripts/release-stale-orders.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.17",

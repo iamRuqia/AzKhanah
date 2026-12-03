@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { OrderStatus } from "@/db/schema";
 import { t, fill } from "@/i18n";
@@ -61,7 +61,10 @@ export async function placeOrders(input: CheckoutInput): Promise<PlaceResult> {
   }
 
   // Give back stock held by orders the seller never answered, so it is available to this buyer.
-  await releaseStaleOrders({ shopIds: [...byShop.keys()], force: true }).catch(() => 0);
+  await releaseStaleOrders({ shopIds: [...byShop.keys()], force: true }).catch((e) => {
+    console.error("releaseStaleOrders failed", e);
+    return 0;
+  });
 
   try {
     const placed = await db.transaction(async (tx) => {
@@ -194,38 +197,119 @@ export async function transitionOrder(args: {
   }
 }
 
-/** Hours a pending order may wait for the seller before it is cancelled automatically (stock is released). */
-const PENDING_TTL_HOURS = Number(process.env.PENDING_ORDER_TTL_HOURS) || 48;
-let lastSweep = 0; // per-process throttle for the unscoped/background sweep
+/** How long a non-forced sweep waits before the same shop (or the global sweep) may run again. */
+const SWEEP_INTERVAL_MS = 60_000;
+const SWEEP_BATCH = 100;
+/** One run stops after this many batches so a page load cannot scan forever. 20 × 100 drains a backlog. */
+const SWEEP_MAX_BATCHES = 20;
+const MAX_THROTTLE_KEYS = 1_000;
 
 /**
- * Cancels pending orders the seller never answered, returning their reserved stock. Without this, a fake or
- * forgotten order would hold stock forever. There is no scheduler, so this runs opportunistically:
- *  - right before an order is placed in a shop (scoped, unthrottled), and
- *  - when a seller opens their dashboard (throttled to once a minute per process).
+ * Per-shop timestamps. A visit to shop A must not skip shop B.
+ * The key `"*"` is only the unscoped sweep. `force` does not read or write this map.
+ */
+const sweepSeenAt = new Map<string, number>();
+
+export function clearSweepThrottle(): void {
+  sweepSeenAt.clear();
+}
+
+function rememberSweep(key: string, now: number) {
+  sweepSeenAt.delete(key);
+  sweepSeenAt.set(key, now);
+  while (sweepSeenAt.size > MAX_THROTTLE_KEYS) {
+    const oldest = sweepSeenAt.keys().next().value;
+    if (oldest === undefined) break;
+    sweepSeenAt.delete(oldest);
+  }
+}
+
+function sweepIsFresh(key: string, now: number) {
+  const at = sweepSeenAt.get(key);
+  return at !== undefined && now - at < SWEEP_INTERVAL_MS;
+}
+
+/**
+ * Hours before an unanswered pending order is cancelled.
+ * The default is 48. A configured value below 6 is raised to 6 so a typo cannot cancel fresh orders.
+ * An explicit `ttlHours` argument is used as given (tests and callers that already checked it).
+ */
+export function pendingOrderTtlHours(): number {
+  const raw = process.env.PENDING_ORDER_TTL_HOURS;
+  if (raw === undefined || raw.trim() === "") return 48;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 48;
+  return Math.max(6, n);
+}
+
+/**
+ * Cancels pending orders the seller never answered, returning their reserved stock.
+ * The state machine is unchanged: each row goes through `transitionOrder` as the system actor.
+ *
+ * Runs:
+ *  - at checkout, scoped to the shops in the cart, with `force` (not throttled),
+ *  - when a seller opens the web dashboard or the mobile seller list (per shop, at most once a minute),
+ *  - from the cron route or `npm run orders:release-stale`, unscoped, with `force`.
+ *
+ * Each call drains up to {@link SWEEP_MAX_BATCHES} batches. Compare-and-set in `transitionOrder`
+ * makes two overlapping sweeps release each order's stock only once.
  */
 export async function releaseStaleOrders(opts: { shopIds?: string[]; force?: boolean; ttlHours?: number } = {}): Promise<number> {
   const now = Date.now();
-  if (!opts.force && now - lastSweep < 60_000) return 0;
-  if (!opts.force) lastSweep = now;
-  const cutoff = new Date(now - (opts.ttlHours ?? PENDING_TTL_HOURS) * 3_600_000);
-  const stale = await db
-    .select({ id: orders.id })
-    .from(orders)
-    .where(
-      and(
-        eq(orders.status, "pending"),
-        lt(orders.createdAt, cutoff),
-        opts.shopIds?.length ? inArray(orders.shopId, opts.shopIds) : undefined,
-      ),
-    )
-    .limit(100);
-  let n = 0;
-  for (const o of stale) {
-    const r = await transitionOrder({ orderId: o.id, to: "cancelled", actor: "system", reason: t.orders.expiredReason });
-    if (r.ok) n++;
+  let shopIds = opts.shopIds?.filter((id) => id.length > 0);
+  if (!opts.force) {
+    if (!shopIds?.length) {
+      if (sweepIsFresh("*", now)) return 0;
+      rememberSweep("*", now);
+      shopIds = undefined;
+    } else {
+      const due = shopIds.filter((id) => !sweepIsFresh(id, now));
+      if (!due.length) return 0;
+      for (const id of due) rememberSweep(id, now);
+      shopIds = due;
+    }
+  } else if (!shopIds?.length) {
+    shopIds = undefined;
   }
-  return n;
+
+  const ttl = opts.ttlHours !== undefined && Number.isFinite(opts.ttlHours) && opts.ttlHours > 0 ? opts.ttlHours : pendingOrderTtlHours();
+  const cutoff = new Date(now - ttl * 3_600_000);
+  const failed: string[] = [];
+  let released = 0;
+
+  for (let batch = 0; batch < SWEEP_MAX_BATCHES; batch++) {
+    const stale = await db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.status, "pending"),
+          lt(orders.createdAt, cutoff),
+          shopIds?.length ? inArray(orders.shopId, shopIds) : undefined,
+          failed.length ? notInArray(orders.id, failed) : undefined,
+        ),
+      )
+      .orderBy(asc(orders.createdAt), asc(orders.id))
+      .limit(SWEEP_BATCH);
+    if (!stale.length) break;
+    for (const o of stale) {
+      const r = await transitionOrder({ orderId: o.id, to: "cancelled", actor: "system", reason: t.orders.expiredReason });
+      if (r.ok) released++;
+      else failed.push(o.id);
+    }
+    if (stale.length < SWEEP_BATCH) break;
+  }
+  return released;
+}
+
+/** Per-shop sweep for the web dashboard and the mobile seller API. Failures are logged and do not block the page. */
+export async function sweepShop(shopId: string): Promise<number> {
+  try {
+    return await releaseStaleOrders({ shopIds: [shopId] });
+  } catch (e) {
+    console.error("releaseStaleOrders failed", e);
+    return 0;
+  }
 }
 
 /** Public order view by tracking code (the code is an unguessable 50-bit secret). */
