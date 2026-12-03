@@ -36,8 +36,8 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 | `npm run dev`          | Applies pending migrations, then starts Next.js |
 | `npm run build` / `start` | Production build / server |
 | `npm run typecheck`    | TypeScript check |
-| `npm test`             | 47 automated tests (isolated temporary database, PGlite) |
-| `npm run test:pg`      | Same 47 tests through the real `postgres` driver — requires an **empty** `TEST_DATABASE_URL` (see below) |
+| `npm test`             | 59 automated tests (isolated temporary database, PGlite) |
+| `npm run test:pg`      | Same 59 tests through the real `postgres` driver — requires an **empty** `TEST_DATABASE_URL` (see below) |
 | `npm run db:generate`  | Generate a new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate`   | Apply migrations to the configured database |
 | `npm run db:seed`      | Categories + admin (idempotent). `db:seed:demo` adds demo data |
@@ -248,7 +248,7 @@ Image upload for the app: `POST /api/upload` (multipart `file`, bearer token). T
 
 ## Tests and verification
 
-`npm test` runs 47 tests against a throwaway database: input normalization (Persian digits, phone formats),
+`npm test` runs 59 tests against a throwaway database: input normalization (Persian digits, phone formats),
 upload sniffing, login timing (unknown phone still runs the password check), simultaneous signups for one phone, order creation and pricing, stock reservation, rollback on partial failure, the last-item race,
 product edits that must not erase reserved stock, the order state machine, restocking, **seller data isolation**, profit arithmetic, search escaping, moderation visibility, product views that ignore crawlers, image URLs limited to files this app stored, creating and editing a product on the seller's own shop, rate limits stored in the database.
 
@@ -256,7 +256,7 @@ product edits that must not erase reserved stock, the order state machine, resto
 
 1. In Neon (or your host), create a **new empty branch** — not the branch you use for `npm run dev`.
 2. Copy its connection string into `.env.local` as `TEST_DATABASE_URL=` (use the **direct/unpooled** URL if Neon gives you two).
-3. Run `npm run test:pg` — preflight must print `Scratch database is empty`, then all 47 tests should pass.
+3. Run `npm run test:pg` — preflight must print `Scratch database is empty`, then all 59 tests should pass.
 4. Delete the branch when finished, or keep it only for CI. If tests fail because tables already exist, run `TEST_ALLOW_WIPE=1 npm run test:pg:wipe` (only on `TEST_DATABASE_URL`, never on dev).
 
 What has been verified, and what has not:

@@ -30,22 +30,24 @@ export default async function AdminUsers({ searchParams }: { searchParams: Promi
       ) : (
         <Card className="divide-y divide-line">
           {list.map((u) => (
-            <div key={u.id} className="flex flex-wrap items-center gap-3 p-4">
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-extrabold">{u.name}</p>
-                <p className="ltr text-start text-sm text-muted">{fmtPhone(u.phone)}</p>
+            <div key={u.id} className="space-y-3 p-4">
+              <div className="min-w-0">
+                <p className="font-extrabold break-words">{u.name}</p>
+                <p dir="ltr" className="whitespace-nowrap text-end text-sm text-muted">{fmtPhone(u.phone)}</p>
                 <p className="text-xs text-faint">{A.joined}: {fmtDate(u.createdAt)}</p>
               </div>
-              <Badge tone={u.role === "admin" ? "violet" : "blue"}>{A.roles[u.role]}</Badge>
-              <Badge tone={u.status === "active" ? "green" : "red"}>{u.status === "active" ? A.active : A.suspended}</Badge>
-              {u.id !== admin.id && u.role !== "admin" && <ResetPassword userId={u.id} />}
-              {u.id !== admin.id && (
-                u.status === "active" ? (
-                  <ConfirmButton action={setUserStatusAction.bind(null, u.id, "suspended")} confirmLabel={A.confirmSuspend}>{A.suspend}</ConfirmButton>
-                ) : (
-                  <form action={setUserStatusAction.bind(null, u.id, "active")}><Button type="submit" size="sm" variant="secondary">{A.activate}</Button></form>
-                )
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={u.role === "admin" ? "violet" : "blue"}>{A.roles[u.role]}</Badge>
+                <Badge tone={u.status === "active" ? "green" : "red"}>{u.status === "active" ? A.active : A.suspended}</Badge>
+                {u.id !== admin.id && u.role !== "admin" && <ResetPassword userId={u.id} />}
+                {u.id !== admin.id && (
+                  u.status === "active" ? (
+                    <ConfirmButton action={setUserStatusAction.bind(null, u.id, "suspended")} confirmLabel={A.confirmSuspend}>{A.suspend}</ConfirmButton>
+                  ) : (
+                    <form action={setUserStatusAction.bind(null, u.id, "active")}><Button type="submit" size="sm" variant="secondary">{A.activate}</Button></form>
+                  )
+                )}
+              </div>
             </div>
           ))}
         </Card>

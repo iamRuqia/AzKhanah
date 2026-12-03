@@ -268,7 +268,7 @@ async function main() {
     assert.equal(v.categorySchema.safeParse({ nameFa: "لباس", slug: "لباس زنانه" }).success, true);
   });
   await test("Solar Hijri conversion matches ICU's persian calendar for every day 2000–2060, and round-trips", async () => {
-    const { toJalali, toGregorian, jalaliMonthBounds, jalaliMonthOf, shiftJalaliMonth } = await import("../src/lib/jalali");
+    const { toJalali, toGregorian, jalaliMonthBounds, jalaliMonthOf, shiftJalaliMonth, isoToJalaliParts, jalaliPartsToIso } = await import("../src/lib/jalali");
     const fmt = new Intl.DateTimeFormat("en-u-ca-persian-nu-latn", { year: "numeric", month: "numeric", day: "numeric", timeZone: "UTC" });
     let checked = 0;
     for (let t = Date.UTC(2000, 0, 1); t <= Date.UTC(2060, 11, 31); t += 86_400_000) {
@@ -286,6 +286,10 @@ async function main() {
     assert.equal(jalaliMonthOf(b.from), "1405-08");
     assert.equal(jalaliMonthOf(b.to), "1405-08");
     assert.equal(shiftJalaliMonth("1405-01", -1), "1404-12");
+    const parts = isoToJalaliParts(b.from);
+    assert.ok(parts);
+    assert.equal(jalaliPartsToIso(parts![0], parts![1], parts![2]), b.from);
+    assert.equal(jalaliPartsToIso(parts![0], parts![1], 31), null);
     assert.equal(shiftJalaliMonth("1405-12", 1), "1406-01");
   });
   await test("rate limiting uses the proxy-added IP, so a faked X-Forwarded-For cannot dodge it", async () => {
@@ -378,22 +382,23 @@ async function main() {
   await test("production refuses the embedded database and the published admin password", async () => {
     const { assertProductionDatabaseConfigured } = await import("../src/db");
     const { productionAdminPasswordProblem, DEFAULT_ADMIN_PASSWORD } = await import("./admin-password");
-    const prevNode = process.env.NODE_ENV;
-    const prevUrl = process.env.DATABASE_URL;
+    const env = process.env as { NODE_ENV?: string; DATABASE_URL?: string };
+    const prevNode = env.NODE_ENV;
+    const prevUrl = env.DATABASE_URL;
     try {
-      process.env.NODE_ENV = "production";
-      delete process.env.DATABASE_URL;
+      env.NODE_ENV = "production";
+      delete env.DATABASE_URL;
       assert.throws(() => assertProductionDatabaseConfigured(), /DATABASE_URL is required/);
-      process.env.DATABASE_URL = "postgres://example/azkhana";
+      env.DATABASE_URL = "postgres://example/azkhana";
       assert.doesNotThrow(() => assertProductionDatabaseConfigured());
-      process.env.NODE_ENV = "development";
-      delete process.env.DATABASE_URL;
+      env.NODE_ENV = "development";
+      delete env.DATABASE_URL;
       assert.doesNotThrow(() => assertProductionDatabaseConfigured());
     } finally {
-      if (prevNode === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = prevNode;
-      if (prevUrl === undefined) delete process.env.DATABASE_URL;
-      else process.env.DATABASE_URL = prevUrl;
+      if (prevNode === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = prevNode;
+      if (prevUrl === undefined) delete env.DATABASE_URL;
+      else env.DATABASE_URL = prevUrl;
     }
 
     assert.equal(productionAdminPasswordProblem({}), null, "local embedded database may use the default");

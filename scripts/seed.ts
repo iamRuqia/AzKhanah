@@ -17,7 +17,10 @@ if (withDemo && process.env.DATABASE_URL && process.env.ALLOW_DEMO_SEED !== "1")
   process.exit(1);
 }
 
-const adminPasswordProblem = productionAdminPasswordProblem(process.env);
+const adminPasswordProblem = productionAdminPasswordProblem({
+  DATABASE_URL: process.env.DATABASE_URL,
+  ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+});
 if (adminPasswordProblem) {
   console.error(`✘ ${adminPasswordProblem}`);
   console.error("  Set ADMIN_PASSWORD to a unique password of at least 12 characters, then run db:seed again.");
