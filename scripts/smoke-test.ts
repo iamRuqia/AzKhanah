@@ -939,6 +939,54 @@ async function main() {
     assert.equal(await recordProductView(p.id, browser, "203.0.113.9"), true);
     assert.equal((await stock(p.id)).viewCount, 2);
   });
+  await test("a stored image is kept while any product, shop, avatar, or order still uses it", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { saveImage, deleteImage, readLocalUpload } = await import("../src/lib/storage");
+    const prevDriver = process.env.STORAGE_DRIVER;
+    const prevPath = process.env.LOCAL_STORAGE_PATH;
+    process.env.STORAGE_DRIVER = "local";
+    process.env.LOCAL_STORAGE_PATH = mkdtempSync(path.join(tmpdir(), "azk-img-"));
+    try {
+      const jpeg = Buffer.from([
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+      ]);
+      const url = await saveImage(jpeg, { ext: "jpg", mime: "image/jpeg" });
+      const name = url.slice("/uploads/".length);
+      const owned = await prod(B.s.id, "photo-owner", 100, 1);
+      await db.insert(schema.productImages).values({ productId: owned.id, url, position: 0 });
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "another seller's product still uses the file");
+
+      await db.delete(schema.productImages).where(eq(schema.productImages.url, url));
+      await db.update(schema.shops).set({ logoUrl: url }).where(eq(schema.shops.id, A.s.id));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "shop logo still uses the file");
+
+      await db.update(schema.shops).set({ logoUrl: null, coverUrl: url }).where(eq(schema.shops.id, A.s.id));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "shop cover still uses the file");
+
+      await db.update(schema.shops).set({ coverUrl: null }).where(eq(schema.shops.id, A.s.id));
+      await db.update(schema.users).set({ avatarUrl: url }).where(eq(schema.users.id, A.u.id));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "avatar still uses the file");
+
+      await db.update(schema.users).set({ avatarUrl: null }).where(eq(schema.users.id, A.u.id));
+      await db.update(schema.orderItems).set({ imageUrl: url }).where(eq(schema.orderItems.orderId, orderA));
+      await deleteImage(url);
+      assert.ok(await readLocalUpload(name), "an order snapshot still uses the file");
+
+      await db.update(schema.orderItems).set({ imageUrl: null }).where(eq(schema.orderItems.imageUrl, url));
+      await deleteImage(url);
+      assert.equal(await readLocalUpload(name), null, "unreferenced file is removed");
+    } finally {
+      if (prevDriver === undefined) delete process.env.STORAGE_DRIVER;
+      else process.env.STORAGE_DRIVER = prevDriver;
+      if (prevPath === undefined) delete process.env.LOCAL_STORAGE_PATH;
+      else process.env.LOCAL_STORAGE_PATH = prevPath;
+    }
+  });
   await test("deleting a product keeps order history intact", async () => {
     const p = await prod(B.s.id, "to-delete", 100, 5);
     const r = await placeOrders(checkout([{ productId: p.id, quantity: 1 }], { phone: "0790000020" }));
