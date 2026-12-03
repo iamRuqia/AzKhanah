@@ -237,7 +237,7 @@ Authenticated calls use `Authorization: Bearer <token>`; POST bodies must be `ap
 | `POST /seller/orders/:id/status` | `{ status, reason? }` — enforces the workflow, restocks on reject/cancel |
 | `GET /seller/products?q&availability` · `GET /seller/products/:id` | Own products |
 | `POST /seller/products` | Create. `{ title, price, stock, images[], description?, costPrice?, categoryId?, available? }` |
-| `PATCH /seller/products/:id` | Edit. Same fields, plus `stockBasis` (the stock last read). The image array replaces the old list. |
+| `PATCH /seller/products/:id` | Partial edit. Omitted fields stay as they are (`available` is not turned off). Send `stockBasis` (the stock last read) when changing stock; if you omit it, the current stock is used. Send `images` only when replacing the list. |
 | `POST /seller/products/:id/availability` | `{ available: boolean }` |
 | `GET /seller/customers?q` · `GET /seller/customers/:id` | Customers with spending and history |
 | `GET /seller/finance?from&to` | Income, cost of goods, expenses, profit for a date range (≤ 366 days) |

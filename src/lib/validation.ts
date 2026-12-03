@@ -237,9 +237,39 @@ const jsonScalar = (v: unknown): string => {
   return "";
 };
 
+export type ProductPatchCurrent = {
+  title: string;
+  description: string | null;
+  price: number;
+  costPrice: number | null;
+  stock: number;
+  categoryId: string | null;
+  available: boolean;
+  images: string[];
+};
+
+/**
+ * PATCH body laid over the product as it is now. Omitted fields, including `available`, stay.
+ * Omitted `stockBasis` means "I last saw the stock that is in the database".
+ */
+export function mergeProductPatch(current: ProductPatchCurrent, body: Record<string, unknown>): Record<string, unknown> {
+  return {
+    title: body.title !== undefined ? body.title : current.title,
+    description: body.description !== undefined ? body.description : (current.description ?? ""),
+    price: body.price !== undefined ? body.price : current.price,
+    costPrice: body.costPrice !== undefined ? body.costPrice : (current.costPrice ?? ""),
+    stock: body.stock !== undefined ? body.stock : current.stock,
+    stockBasis: body.stockBasis !== undefined ? body.stockBasis : current.stock,
+    categoryId: body.categoryId !== undefined ? body.categoryId : (current.categoryId ?? ""),
+    available: body.available !== undefined ? body.available : current.available,
+    images: body.images !== undefined ? body.images : current.images,
+  };
+}
+
 /**
  * Mobile JSON for the same product rules as the web form.
- * Numbers and Persian-digit strings are both accepted. `images` must be the full list.
+ * Numbers and Persian-digit strings are both accepted. `images` must be the full list on create.
+ * A missing `available` means the product is for sale (the web checkbox sends the field only when checked).
  * `shopId` in the body is ignored; the caller supplies the shop.
  */
 export function parseProductBody(body: Record<string, unknown>) {
@@ -252,7 +282,7 @@ export function parseProductBody(body: Record<string, unknown>) {
     stock: jsonScalar(body.stock),
     stockBasis: body.stockBasis === undefined ? "" : jsonScalar(body.stockBasis),
     categoryId: jsonScalar(body.categoryId),
-    available: jsonScalar(body.available),
+    available: body.available === undefined ? "true" : jsonScalar(body.available),
     images,
   });
 }

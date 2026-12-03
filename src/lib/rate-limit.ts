@@ -9,6 +9,11 @@ import { pickClientIp } from "./client-ip";
  * serverless instance cannot reset the count. The window is one statement
  * (`insert … on conflict`) so two requests at once cannot both slip under the limit.
  */
+/** Guest checkout: 8 orders per hour for one phone. The website and the mobile API share this key. */
+export const CHECKOUT_PHONE_LIMIT = 8;
+export const CHECKOUT_PHONE_WINDOW_MS = 60 * 60_000;
+export const checkoutPhoneKey = (phone: string) => `checkout:${phone}`;
+
 export async function rateLimit(key: string, limit: number, windowMs: number): Promise<{ ok: boolean; retryAfterSec: number }> {
   const ms = Math.max(1, Math.floor(windowMs));
   const [row] = await db

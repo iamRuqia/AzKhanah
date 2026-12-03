@@ -315,6 +315,18 @@ async function main() {
     assert.equal((await rateLimit(key, 2, 60_000)).ok, true, "a finished window starts over");
     assert.equal((await db.select().from(schema.rateLimits).where(eq(schema.rateLimits.key, key)))[0].count, 1);
   });
+  await test("checkout allows 8 orders an hour per phone, on the site and the API together", async () => {
+    const { rateLimit, checkoutPhoneKey, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS } = await import("../src/lib/rate-limit");
+    assert.equal(CHECKOUT_PHONE_LIMIT, 8);
+    const key = checkoutPhoneKey("+93790007771");
+    for (let i = 0; i < CHECKOUT_PHONE_LIMIT; i++) {
+      assert.equal((await rateLimit(key, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS)).ok, true, String(i));
+    }
+    assert.equal((await rateLimit(key, CHECKOUT_PHONE_LIMIT, CHECKOUT_PHONE_WINDOW_MS)).ok, false);
+    const read = async (file: string) => (await import("node:fs/promises")).readFile(file, "utf8");
+    assert.match(await read("src/app/api/v1/[...route]/route.ts"), /checkoutPhoneKey\(parsed\.data\.phone\)/);
+    assert.match(await read("src/actions/orders.ts"), /checkoutPhoneKey\(parsed\.data\.phone\)/);
+  });
   await test("admin temporary passwords: 12 readable chars, no look-alikes, never repeat", async () => {
     const { makeTempPassword } = await import("../src/lib/password");
     const seen = new Set<string>();
@@ -596,6 +608,56 @@ async function main() {
     assert.equal(intruder.ok, false);
     if (!intruder.ok) assert.equal(intruder.error, "not_found");
     assert.equal((await stock(created.id)).title, "پیراهن تازه");
+  });
+  await test("a product PATCH keeps omitted fields, and a missing available does not hide it", async () => {
+    const { applyProductWrite } = await import("../src/lib/product-edit");
+    const { mergeProductPatch } = await import("../src/lib/validation");
+    const img = "/uploads/123e4567-e89b-12d3-a456-426614174001.webp";
+    const createdInput = v.parseProductBody({ title: "شال", price: 800, stock: 3, images: [img], description: "پشمی", costPrice: 200, categoryId: cat.id });
+    assert.equal(createdInput.success, true);
+    if (!createdInput.success) return;
+    assert.equal(createdInput.data.available, true, "create treats a missing available as for sale");
+    const created = await applyProductWrite({ shopId: A.s.id, data: createdInput.data });
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    await db.update(schema.products).set({ available: false }).where(eq(schema.products.id, created.id));
+
+    const current = await seller.getMyProduct(A.s.id, created.id);
+    assert.ok(current);
+    if (!current) return;
+    const parsed = v.parseProductBody(
+      mergeProductPatch(
+        {
+          title: current.product.title,
+          description: current.product.description,
+          price: current.product.price,
+          costPrice: current.product.costPrice,
+          stock: current.product.stock,
+          categoryId: current.product.categoryId,
+          available: current.product.available,
+          images: current.images,
+        },
+        { title: "شال نو" },
+      ),
+    );
+    assert.equal(parsed.success, true);
+    if (!parsed.success) return;
+    assert.equal(parsed.data.available, false);
+    assert.equal(parsed.data.description, "پشمی");
+    assert.equal(parsed.data.costPrice, 200);
+    assert.equal(parsed.data.price, 800);
+    assert.equal(parsed.data.stock, 3);
+    assert.equal(parsed.data.stockBasis, 3);
+    assert.deepEqual(parsed.data.images, [img]);
+    const saved = await applyProductWrite({ shopId: A.s.id, productId: created.id, data: parsed.data });
+    assert.equal(saved.ok, true);
+    const after = await seller.getMyProduct(A.s.id, created.id);
+    assert.equal(after!.product.title, "شال نو");
+    assert.equal(after!.product.available, false);
+    assert.equal(after!.product.description, "پشمی");
+    assert.deepEqual(after!.images, [img]);
+    const api = await (await import("node:fs/promises")).readFile("src/app/api/v1/[...route]/route.ts", "utf8");
+    assert.match(api, /mergeProductPatch\(/);
   });
   await test("unavailable, hidden-by-admin and suspended-shop products cannot be ordered", async () => {
     const p = await prod(A.s.id, "hidden", 100, 5);
