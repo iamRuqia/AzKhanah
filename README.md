@@ -220,7 +220,7 @@ API share one code path (`src/lib/orders-service.ts`, `src/lib/product-edit.ts`,
 | `GET /products/:id` | – | Product detail with images, shop, delivery info |
 | `GET /shops?q` · `GET /shops/:slug` | – | Shops; a shop with its products |
 | `POST /orders` | – | `{ name, phone, city, address, note?, items:[{productId, quantity}] }` → one order per shop |
-| `GET /orders/:code` | – | Order status by tracking code |
+| `GET /orders/:code` | – | Order status by tracking code. Customer fields only: no cost price and no internal ids. Shop name, slug, WhatsApp and phone are included. |
 | `POST /auth/login` | – | `{ phone, password }` → `{ token, expiresAt, user }` |
 | `GET /me` | Bearer | Current user and shop |
 

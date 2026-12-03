@@ -10,7 +10,7 @@ import { t } from "@/i18n";
 import { passwordMatches } from "@/lib/password";
 import { err, ok, readJson, zodErr } from "@/lib/api";
 import { toLatinDigits } from "@/lib/format";
-import { getOrderByCode, placeOrders, sweepShop, transitionOrder } from "@/lib/orders-service";
+import { getOrderByCode, placeOrders, sweepShop, toPublicOrder, transitionOrder } from "@/lib/orders-service";
 import { applyProductWrite } from "@/lib/product-edit";
 import { limitByIp, rateLimit } from "@/lib/rate-limit";
 import { deleteImage } from "@/lib/storage";
@@ -124,7 +124,7 @@ export async function GET(req: Request, ctx: Ctx) {
   if (a === "orders" && b) {
     if (!(await limitByIp("api-order-lookup", 30, 10 * 60_000)).ok) return err("Too many requests", 429);
     const o = await getOrderByCode(b.toUpperCase());
-    return o ? ok({ order: o.order, items: o.items, shop: { name: o.shopName, slug: o.shopSlug } }) : err("Not found", 404);
+    return o ? ok(toPublicOrder(o)) : err("Not found", 404);
   }
 
   if (a === "me") {

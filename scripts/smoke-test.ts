@@ -808,6 +808,33 @@ async function main() {
     assert.ok(third.ok, "stale hold released, new buyer succeeds");
     assert.equal((await stock(p.id)).stock, 0);
   });
+  await test("the public order view hides the seller's cost and internal ids", async () => {
+    const { toPublicOrder } = await import("../src/lib/orders-service");
+    const r = await placeOrders(checkout([{ productId: pA1.id, quantity: 1 }], { phone: "0790000077", note: "نزدیک مسجد" }));
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    const full = await getOrderByCode(r.orders[0].code);
+    assert.ok(full);
+    if (!full) return;
+    assert.equal(full.items[0].unitCost, 600, "the seller record still stores cost");
+    const pub = toPublicOrder(full);
+    assert.equal(pub.order.code, r.orders[0].code);
+    assert.equal(pub.order.customerName, "مشتری");
+    assert.equal(pub.order.note, "نزدیک مسجد");
+    assert.equal(pub.order.subtotal, 1000);
+    assert.equal(pub.items[0].title, "A1");
+    assert.equal(pub.items[0].unitPrice, 1000);
+    assert.equal(pub.items[0].quantity, 1);
+    assert.equal("unitCost" in pub.items[0], false);
+    assert.equal("productId" in pub.items[0], false);
+    assert.equal("id" in pub.items[0], false);
+    assert.equal(typeof pub.order.customerPhone, "string");
+    for (const key of ["id", "customerId", "shopId"] as const) assert.equal(key in pub.order, false, key);
+    assert.equal(pub.shop.slug, "shop-a");
+    assert.ok("whatsapp" in pub.shop && "phone" in pub.shop);
+    const api = await (await import("node:fs/promises")).readFile("src/app/api/v1/[...route]/route.ts", "utf8");
+    assert.match(api, /ok\(toPublicOrder\(o\)\)/);
+  });
   await test("tracking codes: malformed or unknown codes return nothing", async () => {
     assert.equal(await getOrderByCode("AK-AAAAAAAAAA"), null);
     assert.equal(await getOrderByCode("' OR 1=1 --"), null);

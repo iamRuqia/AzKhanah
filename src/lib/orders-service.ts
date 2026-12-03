@@ -332,4 +332,42 @@ export async function getOrderByCode(code: string) {
   return { ...row, items };
 }
 
+type OrderByCode = NonNullable<Awaited<ReturnType<typeof getOrderByCode>>>;
+
+/**
+ * Fields a customer may see for a tracking code.
+ * Cost price, internal ids, and the shop owner id stay out. Shop contact matches the web order page.
+ */
+export function toPublicOrder(row: OrderByCode) {
+  const o = row.order;
+  return {
+    order: {
+      code: o.code,
+      status: o.status,
+      createdAt: o.createdAt,
+      subtotal: o.subtotal,
+      deliveryFee: o.deliveryFee,
+      total: o.total,
+      rejectReason: o.rejectReason,
+      customerName: o.customerName,
+      customerPhone: o.customerPhone,
+      deliveryCity: o.deliveryCity,
+      deliveryAddress: o.deliveryAddress,
+      note: o.note,
+    },
+    items: row.items.map((it) => ({
+      title: it.title,
+      imageUrl: it.imageUrl,
+      unitPrice: it.unitPrice,
+      quantity: it.quantity,
+    })),
+    shop: {
+      name: row.shopName,
+      slug: row.shopSlug,
+      whatsapp: row.shopWhatsapp,
+      phone: row.shopPhone,
+    },
+  };
+}
+
 export const formatItemCount = (n: number) => `${fmtNum(n)} ${t.orders.itemsCount}`;
