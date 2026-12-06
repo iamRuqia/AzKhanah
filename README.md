@@ -1,5 +1,7 @@
 # از خانه · AZ KHANA
 
+[راهنمای فارسی](./README.fa.md)
+
 **From home, to the customer's hands.** A platform for home-based businesses in Afghanistan (launching in Kabul):
 a business-management app for sellers, a personal online shop for each seller, and a marketplace for customers.
 
