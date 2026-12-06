@@ -3,22 +3,36 @@ import { ImageResponse } from "next/og";
 export const size = { width: 512, height: 512 };
 export const contentType = "image/png";
 
-/** App icon (favicon + PWA icon): the AZ KHANA house mark. */
+/** Favicon / PWA: همان نشان خانه + قلب زعفرانی. */
 export default function Icon() {
   return new ImageResponse(
     (
-      <svg width="512" height="512" viewBox="0 0 40 40">
-        <defs>
-          <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#2c9a60" />
-            <stop offset="1" stopColor="#165036" />
-          </linearGradient>
-        </defs>
-        <rect width="40" height="40" rx="9" fill="url(#g)" />
-        <path d="M8 19.6 20 9.2l12 10.4V30a2.2 2.2 0 0 1-2.2 2.2H10.2A2.2 2.2 0 0 1 8 30z" fill="#fffefb" />
-        <path d="M15.6 32.2v-6.6a4.4 4.4 0 0 1 8.8 0v6.6z" fill="#1e7f4d" />
-        <circle cx="29.6" cy="10.4" r="3.3" fill="#f6b73c" />
-      </svg>
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "#eef1ee",
+          borderRadius: 96,
+        }}
+      >
+        <svg width="400" height="400" viewBox="0 0 56 56">
+          <path
+            fill="#165036"
+            d="M10 26c2-6 5-10 7-14 1.2 3 2.5 5.5 4 7.5-2.5 1-4.5 3.5-5.5 6.5Zm4 22c-1.5-4-1-8 1-11 1 2 2.5 3.5 4.5 4.5-1 3-1 5.5 0 8.5Z"
+          />
+          <path fill="#165036" d="M18 22 28 11l18 14v22H18V22Z" />
+          <rect x="14" y="13" width="5" height="9" rx="1" fill="#165036" />
+          <rect x="23" y="20" width="14" height="11" rx="1.5" fill="#0e3a28" />
+          <path d="M30 20v11M23 25.5h14" stroke="#165036" strokeWidth="1.4" strokeLinecap="round" />
+          <path
+            fill="#f6b73c"
+            d="M28 45.5c0 0-11-8.5-11-15.2C17 25.5 20.5 22 25 22c1.6 0 3 1.2 3 1.2s1.4-1.2 3-1.2c4.5 0 8 3.5 8 8.3 0 6.7-11 15.2-11 15.2Z"
+          />
+        </svg>
+      </div>
     ),
     size,
   );
