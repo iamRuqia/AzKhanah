@@ -10,9 +10,9 @@ import { newOrderCode } from "../src/lib/ids";
 const withDemo = process.argv.includes("--demo");
 
 // Demo data (fake sellers with a well-known password) must never land in a real database by accident.
-if (withDemo && process.env.DATABASE_URL && process.env.ALLOW_DEMO_SEED !== "1") {
+if (withDemo && process.env.DATABASE_URL) {
   console.error("✘ Refusing to seed DEMO data: DATABASE_URL points at a real PostgreSQL server.");
-  console.error("  If you really want demo data there (e.g. a throwaway staging DB), re-run with ALLOW_DEMO_SEED=1.");
+  console.error("  Demo shops and products stay on the local embedded database only (npm run db:reset).");
   process.exit(1);
 }
 
@@ -39,11 +39,19 @@ async function seedCore() {
   console.log(`✔ ${CATEGORIES.length} categories`);
 
   const phone = normalizePhone(process.env.ADMIN_PHONE || "0700000000")!;
-  const password = process.env.ADMIN_PASSWORD || "ChangeMe-Admin-123";
+  const passwordFromEnv = process.env.ADMIN_PASSWORD;
+  if (process.env.DATABASE_URL && (!passwordFromEnv || passwordFromEnv === "ChangeMe-Admin-123")) {
+    console.error("✘ Set ADMIN_PASSWORD to a real password before seeding a PostgreSQL database.");
+    process.exit(1);
+  }
+  const password = passwordFromEnv || "ChangeMe-Admin-123";
   const [existing] = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
   if (!existing) {
     await db.insert(schema.users).values({ phone, name: "مدیر از خانه", role: "admin", passwordHash: await hashPassword(password) });
-    console.log(`✔ admin created → phone ${phone.replace("+93", "0")}  (change the password in production!)`);
+    console.log(`✔ admin created → phone ${phone.replace("+93", "0")}`);
+  } else if (passwordFromEnv) {
+    await db.update(schema.users).set({ passwordHash: await hashPassword(passwordFromEnv) }).where(eq(schema.users.id, existing.id));
+    console.log(`✔ admin password updated → phone ${phone.replace("+93", "0")}`);
   } else {
     console.log("• admin already exists");
   }

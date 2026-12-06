@@ -277,7 +277,8 @@ async function main() {
   await test("checkout validation: bad phone / empty cart / zero quantity are rejected", () => {
     assert.equal(v.checkoutSchema.safeParse({ name: "x", phone: "1", city: "کابل", address: "short", items: "[]" }).success, false);
     assert.equal(v.checkoutSchema.safeParse({ name: "مشتری", phone: "0790000001", city: "کابل", address: "شهرنو کوچه", items: JSON.stringify([{ productId: pA1.id, quantity: 0 }]) }).success, false);
-    assert.equal(v.checkoutSchema.safeParse({ name: "مشتری", phone: "0790000001", city: "هرات", address: "شهرنو کوچه", items: JSON.stringify([{ productId: pA1.id, quantity: 1 }]) }).success, false, "disabled city");
+    assert.equal(v.checkoutSchema.safeParse({ name: "مشتری", phone: "0790000001", city: "هرات", address: "شهرنو کوچه", items: JSON.stringify([{ productId: pA1.id, quantity: 1 }]) }).success, true, "Herat is open");
+    assert.equal(v.checkoutSchema.safeParse({ name: "مشتری", phone: "0790000001", city: "شهر نامعتبر", address: "شهرنو کوچه", items: JSON.stringify([{ productId: pA1.id, quantity: 1 }]) }).success, false, "unknown city");
   });
   await test("order uses DB prices, adds delivery fee, reserves stock, creates the seller's customer", async () => {
     const r = await placeOrders(checkout([{ productId: pA1.id, quantity: 2 }]));

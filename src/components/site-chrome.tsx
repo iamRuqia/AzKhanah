@@ -66,7 +66,7 @@ export async function SiteHeader() {
 
 export function SiteFooter() {
   const wa = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP?.replace(/\D/g, "");
-  const email = process.env.NEXT_PUBLIC_SUPPORT_EMAIL;
+  const email = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "ruqiaenayat398@gmail.com";
   return (
     <footer className="mt-20 bg-brand-900 text-brand-100">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
@@ -93,7 +93,7 @@ export function SiteFooter() {
           )}
           {email && (
             <a href={`mailto:${email}`} className="hover:text-white">
-              {t.landing.footerEmail}
+              {email}
             </a>
           )}
           {!wa && !email && <span className="text-brand-300">{t.brand.nameFa} · {t.brand.nameEn}</span>}

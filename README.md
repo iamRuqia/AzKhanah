@@ -25,7 +25,7 @@ Demo accounts created by `db:reset` (local only):
 | Seller | `0700000001` | `Demo-1234`        |
 | Seller | `0700000002` | `Demo-1234`        |
 | Seller | `0700000003` | `Demo-1234`        |
-| Admin  | `0700000000` | `ChangeMe-Admin-123` (from `ADMIN_PASSWORD`) |
+| Admin  | `0700000000` | value of `ADMIN_PASSWORD` in `.env.local` |
 
 Want an empty database with only categories + admin? `npm run db:setup` instead of `db:reset`.
 
@@ -79,7 +79,7 @@ Want an empty database with only categories + admin? `npm run db:setup` instead 
 - **Prices always come from the database**, never from the client.
 - **Privacy:** only city + optional area are stored/shown — never the home address. Customer phone numbers are visible only to the seller they ordered from.
 - **Dates** are shown in the Afghan Solar Hijri calendar with Persian digits; day boundaries use `Asia/Kabul`.
-- **Cities** are configured in `src/config/cities.ts` (Kabul enabled). Enabling another city is one flag.
+- **Cities:** all 34 provinces are enabled in `src/config/cities.ts`. Kabul still has neighborhood hints; every other province accepts any area name.
 - **Languages:** all UI text is in `src/i18n/fa.ts`. To add Pashto/English, create `ps.ts` / `en.ts` with the same shape and select it in `src/i18n/index.ts`.
 
 ---
@@ -152,7 +152,7 @@ Neon's **pooled** connection with `PG_POOL_MAX=3`. Notes:
 - Use the **pooled** URL (`…-pooler…`) for the running app and the **direct** URL for migrations/seed. Put the direct URL in `DATABASE_URL_UNPOOLED`; `db:migrate` / `db:seed` prefer it automatically.
 - Neon's URLs include `channel_binding=require`; the driver accepts them unchanged.
 - Setting `DATABASE_URL` in `.env.local` makes `npm run dev` migrate and use *that* database. Keep production credentials out of `.env.local`; use a separate Neon branch for development.
-- `db:seed:demo` refuses to run when `DATABASE_URL` is set (override: `ALLOW_DEMO_SEED=1`, staging only). `db:reset` always refuses.
+- `db:seed:demo` refuses to run when `DATABASE_URL` is set. There is no override. `db:reset` always refuses. Demo shops stay on the local embedded database only.
 - The CLI (`npx neonctl …`) can create/claim projects and print connection strings, so none of this needs the web console.
 
 ### Option A — Vercel + managed Postgres + R2 (recommended to start)
