@@ -5,7 +5,7 @@
   "description": "AZ KHANA (از خانه) — platform for home-based businesses in Afghanistan",
   "scripts": {
     "dev": "tsx scripts/migrate.ts && next dev",
-    "build": "next build",
+    "build": "next build && tsx scripts/migrate.ts",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
