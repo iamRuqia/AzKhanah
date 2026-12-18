@@ -3,6 +3,7 @@ node_modules
 .data
 .env
 .env.local
+deploy/tick-cpanel.env
 *.tsbuildinfo
 next-env.d.ts
 .neon
