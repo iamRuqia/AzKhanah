@@ -4,6 +4,7 @@ node_modules
 .env
 .env.local
 deploy/tick-cpanel.env
+deploy/vercel-env.txt
 *.tsbuildinfo
 next-env.d.ts
 .neon
